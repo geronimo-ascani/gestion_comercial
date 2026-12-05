@@ -10,6 +10,7 @@ from app.api.v1.routers import (
     cuentas_corrientes,
     empresas,
     facturas_proveedor,
+    mercadopago,
     pedidos_compra,
     pedidos_venta,
     presupuestos,
@@ -34,3 +35,4 @@ api_router.include_router(comprobantes.router)
 api_router.include_router(facturas_proveedor.router)
 api_router.include_router(reportes_cobros_pagos.router)
 api_router.include_router(cuentas_corrientes.router)
+api_router.include_router(mercadopago.router)

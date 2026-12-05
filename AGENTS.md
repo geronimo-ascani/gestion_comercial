@@ -19,7 +19,8 @@
   `007_comprobante_envio_copias.sql`, `008_comprobante_snapshot.sql`,
   `009_costo_unitario_venta.sql`, `010_factura_proveedor.sql`,
   `011_factura_proveedor_archivo.sql`, `012_email_automatico.sql`,
-  `013_email_cola_referencia.sql`, `014_auditoria_multiempresa.sql`.
+  `013_email_cola_referencia.sql`, `014_auditoria_multiempresa.sql`,
+  `015_mercadopago.sql`.
 - Start the backend from `backend/` with `fastapi dev app/main.py`.
 - Start the frontend from `frontend/` with `npm run dev`.
 - Backend tests: `.\.venv\Scripts\python.exe -m pytest -q` from `backend/`
@@ -574,8 +575,7 @@
   rollback: enqueue, concurrent claim, sent/failed transitions, automatic
   idempotency and 64-character recovery references. The frontend renders the
   backend-owned email state (`Programado`, `Enviado`, `Reenviar`) instead of a
-  local `sent` boolean. No payment gateway, MercadoPago or reconciliation was
-  added; those remain outside the current scope.
+  local `sent` boolean. The email queue remains separate from payment gateways.
 - RNF-06: unexpected exceptions are handled centrally in
   `backend/app/core/errores.py`. The client receives a generic message plus an
   `id_correlacion`; the exact cause and traceback go only to the server log.
@@ -594,12 +594,36 @@
   verified with a PostgreSQL probe (create/edit/delete, immutability, rollback)
   and 326 backend tests.
 - RNF-07 decision: passwords stay with `PasswordHash.recommended()` (Argon2),
-  which is stronger than reversible AES-256 for this use case, and no payment
-  data is stored. The unused `data_encryption_key` setting was removed; there
-  is no field requiring encryption today. A field-level encryption layer would
-  only be added if a genuinely sensitive field is introduced later.
+  which is stronger than reversible AES-256 for this use case, and no card or
+  bank payment data is stored. The unused `data_encryption_key` setting was
+  removed. The genuinely sensitive new fields are MercadoPago OAuth tokens,
+  encrypted with AES-GCM (`cryptography`) under `MP_TOKEN_ENCRYPTION_KEY`.
 - RNF-11 decision: comprobantes remain immutable and no privacy/export endpoints
   are added. Personal-data retention is an operational/legal policy, not a
   schema change in this project.
+- MercadoPago Checkout Pro is implemented for tenant-owned collections. The
+  global application credentials are `MP_CLIENT_ID`/`MP_CLIENT_SECRET`; each
+  company connects its own seller account through OAuth (`conectar`, public
+  `callback`) and stores encrypted tokens plus `user_id` (collector) in
+  `mp_conexion`. Checkout Pro is created with the seller OAuth token and
+  `marketplace_fee = 0`; pure preference/signature/matching logic lives in
+  `mercadopago_calculos.py` and HTTP access in `mercadopago_client.py` using
+  existing `httpx`. `POST /mercadopago/checkouts` is idempotent per pending
+  checkout and only charges the comprobante balance. Webhooks are public,
+  validate HMAC-SHA256 when `MP_WEBHOOK_SECRET` exists, persist the event and
+  answer immediately; `mercadopago_worker.py` claims notifications with
+  `FOR UPDATE SKIP LOCKED`, queries the payment and requires exact
+  `external_reference`, amount, currency, collector and `live_mode` before
+  registering an approved payment with `origen='mercadopago'`. Manual
+  reconciliation and the admin tray are available under `/mercadopago`.
+  Migration `015_mercadopago.sql` was applied locally and probed with temporary
+  data and rollback. The frontend connects the account from "Mi empresa",
+  starts collections from comprobantes and the order detail, shows backend
+  status at `/payments/mercadopago/resultado`, and exposes the admin tray in
+  Pagos. `MP_REDIRECT_URI`, `MP_NOTIFICATION_URL` and `MP_BACK_URL` still use
+  `TU_DOMINIO` in `.env`; replace them with the real public HTTPS host before
+  testing OAuth/webhooks. Use `MP_ENV=test` and `test_token=true` with sandbox
+  seller credentials; the panel test access token belongs to the sandbox
+  seller and must not be used as the platform credential.
 - `README.md` and `backend/README.md` are intentionally empty; this file is the
   maintained project context.

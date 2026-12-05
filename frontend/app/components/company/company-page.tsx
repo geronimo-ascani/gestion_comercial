@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Navigate } from "react-router";
+import { Navigate, useSearchParams } from "react-router";
 
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardFooter } from "~/components/ui/card";
@@ -23,6 +23,11 @@ import {
   obtenerEmpresaActual,
   type EmpresaApi,
 } from "../payments/payments-api";
+import {
+  conectarMercadoPago,
+  obtenerEstadoMercadoPago,
+  type MpConexionApi,
+} from "../payments/mercadopago-api";
 
 const condicionIvaLabels: Record<EmpresaApi["condicion_iva"], string> = {
   responsable_inscripto: "Responsable inscripto",
@@ -37,6 +42,8 @@ function cuitCompleto(cuit: string): boolean {
 export function CompanyPage() {
   const currentUser = useCurrentUser();
   const canEdit = currentUser?.role === "administrador";
+  const [searchParams] = useSearchParams();
+  const mpParam = searchParams.get("mercadopago");
 
   const [empresa, setEmpresa] = useState<EmpresaApi | null>(null);
   const [loading, setLoading] = useState(true);
@@ -45,6 +52,11 @@ export function CompanyPage() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [errors, setErrors] = useState<Record<string, string | null>>({});
+
+  const [mpEstado, setMpEstado] = useState<MpConexionApi | null>(null);
+  const [mpLoading, setMpLoading] = useState(true);
+  const [mpBusy, setMpBusy] = useState(false);
+  const [mpError, setMpError] = useState<string | null>(null);
 
   const [razonSocial, setRazonSocial] = useState("");
   const [nombreFantasia, setNombreFantasia] = useState("");
@@ -99,6 +111,29 @@ export function CompanyPage() {
       });
     return () => {
       cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let activo = true;
+    obtenerEstadoMercadoPago()
+      .then((estado) => {
+        if (activo) setMpEstado(estado);
+      })
+      .catch((error: unknown) => {
+        if (activo) {
+          setMpError(
+            error instanceof Error
+              ? error.message
+              : "No se pudo consultar la conexión con MercadoPago."
+          );
+        }
+      })
+      .finally(() => {
+        if (activo) setMpLoading(false);
+      });
+    return () => {
+      activo = false;
     };
   }, []);
 
@@ -167,6 +202,22 @@ export function CompanyPage() {
     }
   }
 
+  async function handleConectarMercadoPago() {
+    setMpBusy(true);
+    setMpError(null);
+    try {
+      const { url } = await conectarMercadoPago();
+      window.location.assign(url);
+    } catch (error) {
+      setMpError(
+        error instanceof Error
+          ? error.message
+          : "No se pudo iniciar la conexión con MercadoPago."
+      );
+      setMpBusy(false);
+    }
+  }
+
   if (loading) {
     return (
       <FormPage
@@ -200,6 +251,18 @@ export function CompanyPage() {
   }
 
   const fiscalIncompleta = !cuitCompleto(cuit);
+  const mpMensaje =
+    mpParam === "conectado"
+      ? "La cuenta de MercadoPago quedó conectada a esta empresa."
+      : mpParam && mpParam !== "null"
+        ? `No se pudo completar la conexión con MercadoPago (${mpParam}).`
+        : null;
+  const mpDescripcion =
+    mpEstado?.estado === "conectada"
+      ? `Conectada como ${mpEstado.user_id ?? "vendedor"}${mpEstado.live_mode ? " (producción)" : " (pruebas)"}.`
+      : mpEstado?.estado === "requiere_reconexion"
+        ? "La autorización venció. Volvé a conectar la cuenta."
+        : "Conectá la cuenta del titular para cobrar con Checkout Pro.";
 
   return (
     <FormPage
@@ -225,6 +288,46 @@ export function CompanyPage() {
           La empresa está inactiva: no se pueden emitir comprobantes.
         </div>
       )}
+
+      <Card>
+        <CardContent className="space-y-3 pt-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-semibold">MercadoPago</h2>
+              <p className="text-sm text-muted-foreground">
+                {mpLoading ? "Consultando conexión…" : mpDescripcion}
+              </p>
+              {mpEstado?.mensaje && (
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {mpEstado.mensaje}
+                </p>
+              )}
+            </div>
+            {canEdit && (
+              <Button
+                variant="outline"
+                disabled={mpBusy || mpLoading}
+                onClick={() => void handleConectarMercadoPago()}
+              >
+                {mpBusy ? "Redirigiendo…" : "Conectar MercadoPago"}
+              </Button>
+            )}
+          </div>
+          {mpMensaje && (
+            <p
+              role="status"
+              className="rounded-lg bg-emerald-500/10 px-4 py-3 text-sm text-emerald-700"
+            >
+              {mpMensaje}
+            </p>
+          )}
+          {mpError && (
+            <p role="alert" className="text-sm text-destructive">
+              {mpError}
+            </p>
+          )}
+        </CardContent>
+      </Card>
 
       <Card>
         <form className="space-y-4" noValidate onSubmit={handleSubmit}>

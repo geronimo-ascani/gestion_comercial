@@ -18,6 +18,7 @@ from app.repositories.empresa_repository import EmpresaRepository
 from app.repositories.factura_proveedor_repository import (
     FacturaProveedorRepository,
 )
+from app.repositories.mercadopago_repository import MercadoPagoRepository
 from app.repositories.pago_repository import PagoRepository
 from app.repositories.movimiento_inventario_repository import (
     MovimientoInventarioRepository,
@@ -36,6 +37,7 @@ from app.services.cuenta_corriente_service import CuentaCorrienteService
 from app.services.email_cola_service import EmailColaService
 from app.services.empresa_service import EmpresaService
 from app.services.factura_proveedor_service import FacturaProveedorService
+from app.services.mercadopago_service import MercadoPagoService
 from app.services.pago_service import PagoService
 from app.services.reporte_cobros_pagos_service import (
     ReporteCobrosPagosService,
@@ -65,6 +67,8 @@ __all__ = [
     "get_reporte_cobros_pagos_service",
     "get_factura_proveedor_service",
     "get_email_cola_service",
+    "get_mercadopago_service",
+    "get_mercadopago_service_public",
 ]
 
 DbDep = Annotated[Connection[dict[str, Any]], Depends(get_db)]
@@ -227,4 +231,18 @@ def get_factura_proveedor_service(
         PagoRepository(db, usuario["id_empresa"]),
         EmpresaService(EmpresaRepository(db)),
         id_empresa=usuario["id_empresa"],
+    )
+
+
+def get_mercadopago_service_public(db: DbDep) -> MercadoPagoService:
+    """Sin usuario: la construye el callback público y el webhook."""
+    return MercadoPagoService(MercadoPagoRepository(db))
+
+
+def get_mercadopago_service(
+    db: DbDep,
+    usuario: CurrentUser,
+) -> MercadoPagoService:
+    return MercadoPagoService(
+        MercadoPagoRepository(db, usuario["id_empresa"])
     )

@@ -16,6 +16,8 @@ SELECT p.id_pago,
        p.id_medio_pago,
        mp.medio_pago,
        p.creado_en,
+       p.id_mp_pago,
+       p.origen,
        p.id_comprobante_venta,
        p.id_factura_proveedor,
        CASE WHEN p.id_factura_proveedor IS NOT NULL THEN 'pago' ELSE 'cobro' END
@@ -82,18 +84,24 @@ class PagoRepository:
         self._conn = conn
         self._id_empresa = id_empresa
 
+    def para_empresa(self, id_empresa: str) -> "PagoRepository":
+        """Devuelve un repositorio sobre la misma conexión, con otro tenant."""
+        return PagoRepository(self._conn, id_empresa)
+
     def crear(self, datos: dict[str, Any]) -> str:
         with self._conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 """
                 INSERT INTO pago (
                     id_empresa, estado, fecha_pago, monto, referencia,
-                    id_comprobante_venta, id_factura_proveedor, id_medio_pago
+                    id_comprobante_venta, id_factura_proveedor, id_medio_pago,
+                    id_mp_pago, origen
                 )
                 VALUES (
                     %(id_empresa)s, %(estado)s, %(fecha_pago)s, %(monto)s,
                     %(referencia)s, %(id_comprobante_venta)s,
-                    %(id_factura_proveedor)s, %(id_medio_pago)s
+                    %(id_factura_proveedor)s, %(id_medio_pago)s,
+                    %(id_mp_pago)s, %(origen)s
                 )
                 RETURNING id_pago
                 """,
@@ -102,6 +110,8 @@ class PagoRepository:
                     "id_empresa": self._id_empresa,
                     "id_comprobante_venta": datos.get("id_comprobante_venta"),
                     "id_factura_proveedor": datos.get("id_factura_proveedor"),
+                    "id_mp_pago": datos.get("id_mp_pago"),
+                    "origen": datos.get("origen", "manual"),
                 },
             )
             row = cur.fetchone()
@@ -288,6 +298,20 @@ class PagoRepository:
                 ) AS existe
                 """,
                 (id_medio_pago, self._id_empresa),
+            )
+            row = cur.fetchone()
+            return bool(row and row["existe"])
+
+    def existe_mp_pago(self, id_mp_pago: str) -> bool:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM pago
+                    WHERE id_mp_pago = %s AND id_empresa = %s
+                ) AS existe
+                """,
+                (id_mp_pago, self._id_empresa),
             )
             row = cur.fetchone()
             return bool(row and row["existe"])

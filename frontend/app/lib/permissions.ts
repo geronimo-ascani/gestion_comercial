@@ -62,6 +62,10 @@ const routeRules: readonly RouteRule[] = [
   { pattern: "/customers/accounts", roles: ["administrador", "ventas"] },
   { pattern: "/customers", roles: ["administrador", "ventas"] },
   { pattern: "/customers/new", roles: ["administrador", "ventas"] },
+  {
+    pattern: "/payments/mercadopago/resultado",
+    roles: ["administrador", "ventas"],
+  },
   { pattern: "/payments", roles: ["administrador", "ventas"] },
   { pattern: "/payments/new-method", roles: ["administrador"] },
   { pattern: "/employees", roles: ["administrador"] },

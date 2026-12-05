@@ -62,6 +62,8 @@ class PagoRead(SchemaBase):
     id_comprobante_venta: str | None = None
     id_factura_proveedor: str | None = None
     tipo_pago: Literal["cobro", "pago"] | None = None
+    id_mp_pago: str | None = None
+    origen: Literal["manual", "mercadopago"] = "manual"
 
 
 class PagoListadoRead(PagoRead):

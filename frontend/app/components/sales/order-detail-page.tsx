@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   ArrowLeft,
   CheckCircle2,
+  CreditCard,
   FileText,
   Loader2,
   Send,
@@ -72,6 +73,7 @@ import type { Invoice } from "../payments/payments-types";
 import { InvoiceStatusBadge } from "../payments/payments-views";
 import { RecordPaymentDialog } from "../payments/record-payment-dialog";
 import { SendInvoiceDialog } from "../payments/send-invoice-dialog";
+import { iniciarCobroMercadoPago } from "../payments/mercadopago-api";
 
 const nextOrderStatus: Partial<
   Record<OrderStatus, "proceso" | "enviado" | "entregado">
@@ -95,6 +97,7 @@ export function OrderDetailPage() {
   const [sendFeedback, setSendFeedback] = useState<string | null>(null);
   const [invoiceBusy, setInvoiceBusy] = useState(false);
   const [invoiceError, setInvoiceError] = useState<string | null>(null);
+  const [mpBusy, setMpBusy] = useState(false);
   const [paymentsReady, setPaymentsReady] = useState(false);
   const order = orders.find((item) => item.number === number);
   const invoice = useInvoiceForOrder(number);
@@ -199,6 +202,22 @@ export function OrderDetailPage() {
     }
   }
 
+  async function handleCobrarMercadoPago() {
+    if (!invoice) return;
+    setInvoiceError(null);
+    setMpBusy(true);
+    try {
+      await iniciarCobroMercadoPago(invoice.id);
+    } catch (error) {
+      setInvoiceError(
+        error instanceof Error
+          ? error.message
+          : "No se pudo iniciar el cobro con MercadoPago."
+      );
+      setMpBusy(false);
+    }
+  }
+
   function openSendInvoice() {
     setSendFeedback(null);
     setSendOpen(true);
@@ -285,11 +304,13 @@ export function OrderDetailPage() {
             invoice={invoice}
             loading={!paymentsReady}
             busy={invoiceBusy}
+            mercadoPagoBusy={mpBusy}
             error={invoiceError}
             canManage={canManage}
             onEmit={() => void handleEmitInvoice()}
             onSend={openSendInvoice}
             onRecordPayment={() => setPaymentOpen(true)}
+            onMercadoPago={() => void handleCobrarMercadoPago()}
           />
           <OrderTimelineCard
             order={order}
@@ -674,21 +695,25 @@ function OrderInvoiceCard({
   invoice,
   loading,
   busy,
+  mercadoPagoBusy,
   error,
   canManage,
   onEmit,
   onSend,
   onRecordPayment,
+  onMercadoPago,
 }: {
   order: SalesOrder;
   invoice: Invoice | null;
   loading: boolean;
   busy: boolean;
+  mercadoPagoBusy: boolean;
   error: string | null;
   canManage: boolean;
   onEmit: () => void;
   onSend: () => void;
   onRecordPayment: () => void;
+  onMercadoPago: () => void;
 }) {
   const canEmit = order.status !== "cancelado";
 
@@ -723,10 +748,28 @@ function OrderInvoiceCard({
             {canManage && (
               <div className="flex flex-wrap gap-2">
                 {invoice.balance > 0 && invoice.status !== "rechazada" && (
-                  <Button variant="outline" disabled={busy} onClick={onRecordPayment}>
-                    <Wallet />
-                    Registrar cobro
-                  </Button>
+                  <>
+                    <Button
+                      variant="outline"
+                      disabled={busy || mercadoPagoBusy}
+                      onClick={onMercadoPago}
+                    >
+                      {mercadoPagoBusy ? (
+                        <Loader2 className="size-4 animate-spin" />
+                      ) : (
+                        <CreditCard />
+                      )}
+                      Cobrar con MercadoPago
+                    </Button>
+                    <Button
+                      variant="outline"
+                      disabled={busy}
+                      onClick={onRecordPayment}
+                    >
+                      <Wallet />
+                      Registrar cobro
+                    </Button>
+                  </>
                 )}
                 <Button
                   variant="outline"

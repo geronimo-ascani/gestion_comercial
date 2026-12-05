@@ -40,8 +40,18 @@ class PagoService:
         return self._pagos.listar_todos(limit, offset)
 
     def registrar(
-        self, id_comprobante_venta: str, datos: CobroCreate
+        self,
+        id_comprobante_venta: str,
+        datos: CobroCreate,
+        *,
+        id_mp_pago: str | None = None,
+        origen: str = "manual",
     ) -> PagoRow:
+        """Registra un cobro aprobado.
+
+        `id_mp_pago` y `origen` son internos: las rutas públicas no los aceptan
+        y solo el servicio de conciliación de MercadoPago los suministra.
+        """
         if datos.estado != "aprobado":
             raise PagoDatosInvalidos(
                 "Los cobros solo pueden registrarse como aprobados"
@@ -83,6 +93,8 @@ class PagoService:
                         "id_comprobante_venta": id_comprobante_venta,
                         "id_factura_proveedor": None,
                         "id_medio_pago": datos.id_medio_pago,
+                        "id_mp_pago": id_mp_pago,
+                        "origen": origen,
                     }
                 )
 

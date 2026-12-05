@@ -10,7 +10,14 @@ from app.core.config import get_settings
 from app.core.db import close_pool, get_pool, open_pool
 from app.core.errores import instalar_manejador_errores
 from app.core.middleware import CorrelationIdMiddleware
-from app.services.email_worker import detener_worker, iniciar_worker
+from app.services.email_worker import (
+    detener_worker as detener_email_worker,
+    iniciar_worker as iniciar_email_worker,
+)
+from app.services.mercadopago_worker import (
+    detener_worker as detener_mp_worker,
+    iniciar_worker as iniciar_mp_worker,
+)
 
 logging.basicConfig(level=logging.INFO)
 
@@ -20,11 +27,13 @@ settings = get_settings()
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     open_pool()
-    iniciar_worker()
+    iniciar_email_worker()
+    iniciar_mp_worker()
     try:
         yield
     finally:
-        detener_worker()
+        detener_mp_worker()
+        detener_email_worker()
         close_pool()
 
 

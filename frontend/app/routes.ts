@@ -25,6 +25,10 @@ export default [
     route("customers/accounts/:id", "routes/customer-account.tsx"),
     route("payments", "routes/payments.tsx"),
     route("payments/new-method", "routes/payments-new-method.tsx"),
+    route(
+      "payments/mercadopago/resultado",
+      "routes/payments-mercadopago-result.tsx"
+    ),
     route("purchases/new-order", "routes/purchases-new-order.tsx"),
     route("purchases/new-provider", "routes/purchases-new-provider.tsx"),
     route("purchases/invoices", "routes/purchases-invoices.tsx"),

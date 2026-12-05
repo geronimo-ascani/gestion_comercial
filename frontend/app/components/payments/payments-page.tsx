@@ -2,13 +2,16 @@ import { useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
   Clock,
+  CreditCard,
   FileText,
+  Loader2,
   Plus,
+  RefreshCw,
   Search,
   Send,
   Wallet,
 } from "lucide-react";
-import { useNavigate, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -76,8 +79,18 @@ import {
 } from "./payments-views";
 import { RecordPaymentDialog } from "./record-payment-dialog";
 import { SendInvoiceDialog } from "./send-invoice-dialog";
+import {
+  iniciarCobroMercadoPago,
+  listarCheckoutsPendientesMercadoPago,
+  procesarMercadoPago,
+  type MpCheckoutPendienteApi,
+} from "./mercadopago-api";
 
-type PaymentTab = "cobros" | "reportes" | "pagos-proveedor";
+type PaymentTab =
+  | "cobros"
+  | "mercadopago"
+  | "reportes"
+  | "pagos-proveedor";
 
 interface Feedback {
   type: "success" | "error";
@@ -132,7 +145,9 @@ export function PaymentsPage() {
 
   const requestedTab = searchParams.get("tab");
   const tabSolicitada: PaymentTab =
-    requestedTab === "reportes" || requestedTab === "pagos-proveedor"
+    requestedTab === "mercadopago" ||
+    requestedTab === "reportes" ||
+    requestedTab === "pagos-proveedor"
       ? requestedTab
       : "cobros";
   const activeTab: PaymentTab = isAdmin ? tabSolicitada : "cobros";
@@ -162,6 +177,12 @@ export function PaymentsPage() {
   const [sendOpen, setSendOpen] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [mpPendientes, setMpPendientes] = useState<MpCheckoutPendienteApi[]>(
+    []
+  );
+  const [mpLoading, setMpLoading] = useState(false);
+  const [mpBusy, setMpBusy] = useState(false);
+  const [mpError, setMpError] = useState<string | null>(null);
   const debouncedQuery = useDebouncedValue(query);
   const busquedaClienteDebounced = useDebouncedValue(busquedaCliente);
   const busquedaProveedorDebounced = useDebouncedValue(busquedaProveedor);
@@ -224,6 +245,32 @@ export function PaymentsPage() {
       );
     });
   }, []);
+
+  useEffect(() => {
+    if (!isAdmin || activeTab !== "mercadopago") return;
+    let active = true;
+    setMpLoading(true);
+    setMpError(null);
+    listarCheckoutsPendientesMercadoPago()
+      .then((result) => {
+        if (active) setMpPendientes(result);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setMpError(
+            error instanceof Error
+              ? error.message
+              : "No se pudieron cargar los checkouts pendientes."
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setMpLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeTab, isAdmin]);
 
   const normalizedQuery = debouncedQuery.trim().toLowerCase();
 
@@ -411,6 +458,60 @@ export function PaymentsPage() {
     });
   }
 
+  async function handleCobrarMercadoPago(invoice: Invoice) {
+    setFeedback(null);
+    setMpBusy(true);
+    try {
+      await iniciarCobroMercadoPago(invoice.id);
+    } catch (error) {
+      setMpBusy(false);
+      setFeedback({
+        type: "error",
+        text:
+          error instanceof Error
+            ? error.message
+            : "No se pudo iniciar el cobro con MercadoPago.",
+      });
+    }
+  }
+
+  async function cargarPendientesMp() {
+    setMpLoading(true);
+    setMpError(null);
+    try {
+      setMpPendientes(await listarCheckoutsPendientesMercadoPago());
+    } catch (error) {
+      setMpError(
+        error instanceof Error
+          ? error.message
+          : "No se pudieron cargar los checkouts pendientes."
+      );
+    } finally {
+      setMpLoading(false);
+    }
+  }
+
+  async function procesarPendientesMp() {
+    setMpBusy(true);
+    setMpError(null);
+    try {
+      const resultado = await procesarMercadoPago();
+      setFeedback({
+        type: "success",
+        text: `Procesadas ${resultado.notificaciones} notificaciones y ${resultado.conciliadas} cobros.`,
+      });
+      await cargarPendientesMp();
+    } catch (error) {
+      setMpError(
+        error instanceof Error
+          ? error.message
+          : "No se pudo procesar la bandeja de MercadoPago."
+      );
+    } finally {
+      setMpBusy(false);
+    }
+  }
+
   async function retryLoad() {
     setLoadError(null);
     try {
@@ -451,6 +552,15 @@ export function PaymentsPage() {
         </Button>
         {isAdmin && (
           <>
+            <Button
+              variant={
+                activeTab === "mercadopago" ? "default" : "outline"
+              }
+              className="flex-1 px-6"
+              onClick={() => setTab("mercadopago")}
+            >
+              MercadoPago
+            </Button>
             <Button
               variant={activeTab === "reportes" ? "default" : "outline"}
               className="flex-1 px-6"
@@ -556,7 +666,8 @@ export function PaymentsPage() {
         </Card>
       )}
 
-      {isAdmin && activeTab !== "cobros" && (
+      {isAdmin &&
+        (activeTab === "reportes" || activeTab === "pagos-proveedor") && (
         <Card>
           <CardHeader>
             <CardTitle>Filtros del reporte</CardTitle>
@@ -645,6 +756,10 @@ export function PaymentsPage() {
                 <InvoicesTable
                   invoices={filteredInvoices}
                   onRecordPayment={openPayment}
+                  onMercadoPago={(invoice) =>
+                    void handleCobrarMercadoPago(invoice)
+                  }
+                  mercadoPagoBusy={mpBusy}
                   onSend={openSend}
                 />
               )}
@@ -676,6 +791,104 @@ export function PaymentsPage() {
               <span>
                 Mostrando {filteredPayments.length} de {payments.length} pagos
               </span>
+            </CardFooter>
+          </Card>
+        </section>
+      )}
+
+      {isAdmin && activeTab === "mercadopago" && (
+        <section className="space-y-4">
+          <Card>
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+              <div>
+                <CardTitle>Checkouts pendientes de MercadoPago</CardTitle>
+                <p className="text-sm text-muted-foreground">
+                  Bandeja manual: los cobros se concilian solo cuando coinciden
+                  referencia, monto, moneda y cuenta cobradora.
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <Button
+                  variant="outline"
+                  disabled={mpLoading || mpBusy}
+                  onClick={() => void cargarPendientesMp()}
+                >
+                  <RefreshCw className={mpLoading ? "animate-spin" : ""} />
+                  Actualizar
+                </Button>
+                <Button
+                  disabled={mpLoading || mpBusy}
+                  onClick={() => void procesarPendientesMp()}
+                >
+                  {mpBusy && <Loader2 className="size-4 animate-spin" />}
+                  Procesar ahora
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent>
+              {mpError && (
+                <p className="mb-3 text-sm text-destructive" role="alert">
+                  {mpError}
+                </p>
+              )}
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Checkout</TableHead>
+                    <TableHead>Comprobante</TableHead>
+                    <TableHead>Cliente</TableHead>
+                    <TableHead className="text-right">Monto</TableHead>
+                    <TableHead>Último estado MP</TableHead>
+                    <TableHead>Creado</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {mpPendientes.length === 0 ? (
+                    <TableRow>
+                      <TableCell
+                        colSpan={6}
+                        className="h-24 text-center text-muted-foreground"
+                      >
+                        {mpLoading
+                          ? "Cargando checkouts…"
+                          : "No hay checkouts pendientes."}
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    mpPendientes.map((item) => (
+                      <TableRow key={item.id_checkout}>
+                        <TableCell className="font-mono text-xs">
+                          <Link
+                            className="underline underline-offset-2"
+                            to={`/payments/mercadopago/resultado?checkout=${item.id_checkout}`}
+                          >
+                            #{item.id_checkout}
+                          </Link>
+                        </TableCell>
+                        <TableCell className="font-mono text-xs">
+                          {item.numero_comprobante ?? "—"}
+                        </TableCell>
+                        <TableCell>
+                          {[item.cliente_nombre, item.cliente_apellido]
+                            .filter(Boolean)
+                            .join(" ")}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          {formatMoney(Number(item.monto))} {item.moneda}
+                        </TableCell>
+                        <TableCell>{item.ultimo_estado_mp ?? "—"}</TableCell>
+                        <TableCell>
+                          {new Date(item.creado_en).toLocaleString("es-AR")}
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </CardContent>
+            <CardFooter className="text-sm text-muted-foreground">
+              Las notificaciones se procesan automáticamente. "Procesar ahora"
+              fuerza una revisión inmediata de la bandeja.
             </CardFooter>
           </Card>
         </section>
@@ -935,10 +1148,14 @@ export function PaymentsPage() {
 function InvoicesTable({
   invoices,
   onRecordPayment,
+  onMercadoPago,
+  mercadoPagoBusy,
   onSend,
 }: {
   invoices: Invoice[];
   onRecordPayment: (invoice: Invoice) => void;
+  onMercadoPago: (invoice: Invoice) => void;
+  mercadoPagoBusy: boolean;
   onSend: (invoice: Invoice) => void;
 }) {
   return (
@@ -995,14 +1212,29 @@ function InvoicesTable({
               <TableCell className="text-right">
                 <div className="flex justify-end gap-2">
                   {invoice.balance > 0 && invoice.status !== "rechazada" && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => onRecordPayment(invoice)}
-                    >
-                      <Wallet />
-                      Cobrar
-                    </Button>
+                    <>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={mercadoPagoBusy}
+                        onClick={() => onMercadoPago(invoice)}
+                      >
+                        {mercadoPagoBusy ? (
+                          <Loader2 className="size-4 animate-spin" />
+                        ) : (
+                          <CreditCard />
+                        )}
+                        MercadoPago
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => onRecordPayment(invoice)}
+                      >
+                        <Wallet />
+                        Cobrar
+                      </Button>
+                    </>
                   )}
                   <Button
                     variant="outline"

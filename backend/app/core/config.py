@@ -1,5 +1,8 @@
+import base64
+import binascii
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -34,6 +37,47 @@ class Settings(BaseSettings):
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     ]
+
+    # MercadoPago: las credenciales de la app son globales; los tokens OAuth
+    # de cada vendedor se cifran y se guardan por empresa en la base de datos.
+    mp_env: Literal["test", "production"] = "test"
+    mp_client_id: str | None = None
+    mp_client_secret: SecretStr | None = None
+    mp_webhook_secret: SecretStr | None = None
+    mp_token_encryption_key: SecretStr | None = None
+    mp_redirect_uri: str | None = None
+    mp_notification_url: str | None = None
+    mp_back_url: str = "http://localhost:5173/payments"
+    mp_site_id: str = "MLA"
+    mp_moneda: str = "ARS"
+    mp_reconciliar_dias: int = Field(default=7, ge=1, le=90)
+    mp_worker_interval_seconds: float = Field(default=30, gt=0, le=300)
+    mp_notificacion_stale_minutes: float = Field(default=10, gt=0, le=1440)
+
+    @field_validator(
+        "mp_client_secret", "mp_webhook_secret", "mp_token_encryption_key",
+        mode="before",
+    )
+    @classmethod
+    def secreto_mp_vacio_a_none(cls, valor: object) -> object:
+        return valor if valor else None
+
+    @field_validator("mp_token_encryption_key")
+    @classmethod
+    def validar_clave_cifrado_mp(cls, valor: SecretStr | None) -> SecretStr | None:
+        if valor is None:
+            return valor
+        try:
+            clave = base64.b64decode(valor.get_secret_value(), validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError(
+                "MP_TOKEN_ENCRYPTION_KEY debe estar en base64 válido"
+            ) from exc
+        if len(clave) != 32:
+            raise ValueError(
+                "MP_TOKEN_ENCRYPTION_KEY debe decodificar 32 bytes (AES-256)"
+            )
+        return valor
 
     @field_validator("jwt_secret_key")
     @classmethod
