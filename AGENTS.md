@@ -415,7 +415,11 @@
   referenced accounts cannot be deleted.
 - Frontend navigation, route guards, and analytics sections are filtered by role
   through `frontend/app/lib/permissions.ts`. The backend still enforces every
-  permission; the frontend only hides inaccessible views and actions.
+  permission; the frontend only hides inaccessible views and actions. The
+  sidebar groups "Ventas" (Clientes, Pagos) and "Compras y abastecimiento"
+  (Facturas de proveedor, Proveedores) into collapsible sections defined in
+  `frontend/app/config/app.ts`; the group of the current route opens
+  automatically and open/closed state persists in `localStorage`.
 - The analytics calculation core is implemented and unit-tested in
   `backend/app/services/analitica_calculos.py` (KPIs, trends, AOV/UPT, new vs.
   recurring, heatmap, rankings, price comparison, category margin, idle
@@ -627,3 +631,22 @@
   seller and must not be used as the platform credential.
 - `README.md` and `backend/README.md` are intentionally empty; this file is the
   maintained project context.
+
+## Deployment
+
+- The frontend builds as a static SPA (`ssr: false`) because all data access
+  happens in the browser. `frontend/vercel.json` configures the SPA fallback,
+  Node 24 comes from `frontend/.nvmrc`, and `VITE_API_URL` is baked into the
+  bundle at build time. `frontend/Dockerfile` serves the same build with nginx
+  on port 80.
+- `backend/Dockerfile` runs a single FastAPI process because the email and
+  MercadoPago workers are in-process threads; it honors Render's `PORT`.
+  `render.yaml` is an optional Render blueprint for that service.
+- A free deployment uses Vercel or Netlify for the SPA, Render Free for the API
+  and Neon Free for PostgreSQL. Neon must use the direct connection string
+  (not the `-pooler` endpoint) with `sslmode=require`, because the app relies on
+  session-level `set_config` for the audit context.
+- `GET /ping` is a database-free liveness endpoint intended for keep-alive on
+  free hosts; `GET /health` still checks the database.
+- Apply migrations `001`-`015` once, in order, to the target database. They are
+  not run automatically by the application.

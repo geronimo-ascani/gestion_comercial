@@ -66,3 +66,9 @@ def health() -> dict[str, str]:
     except Exception:
         return {"status": "degraded", "database": "unavailable"}
     return {"status": "ok", "database": "ok"}
+
+
+@app.get("/ping", tags=["Salud"])
+def ping() -> dict[str, str]:
+    """Liveness sin base de datos, para keep-alive de hosts gratuitos."""
+    return {"status": "ok"}

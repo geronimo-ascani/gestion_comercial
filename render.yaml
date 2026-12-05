@@ -1,0 +1,64 @@
+# Blueprint opcional de Render para el backend.
+# La base de datos vive en Neon (externa); acá solo se define el servicio Docker.
+#
+# Uso: Render -> New -> Blueprint -> elegir este repositorio. Los valores con
+# `sync: false` se piden en el panel y nunca se guardan en el repositorio.
+services:
+  - type: web
+    name: gestion-comercial-api
+    runtime: docker
+    plan: free
+    region: ohio
+    dockerContext: ./backend
+    dockerfilePath: ./backend/Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET_KEY
+        sync: false
+      - key: JWT_ACCESS_TOKEN_MINUTES
+        value: "60"
+      - key: PASSWORD_RESET_TOKEN_MINUTES
+        value: "30"
+      - key: FRONTEND_BASE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USERNAME
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_SENDER
+        sync: false
+      - key: SMTP_STARTTLS
+        value: "true"
+      - key: SMTP_USE_SSL
+        value: "false"
+      - key: MP_ENV
+        value: test
+      - key: MP_SITE_ID
+        value: MLA
+      - key: MP_MONEDA
+        value: ARS
+      - key: MP_RECONCILIAR_DIAS
+        value: "7"
+      - key: MP_CLIENT_ID
+        sync: false
+      - key: MP_CLIENT_SECRET
+        sync: false
+      - key: MP_WEBHOOK_SECRET
+        sync: false
+      - key: MP_TOKEN_ENCRYPTION_KEY
+        sync: false
+      - key: MP_REDIRECT_URI
+        sync: false
+      - key: MP_NOTIFICATION_URL
+        sync: false
+      - key: MP_BACK_URL
+        sync: false
