@@ -1,7 +1,14 @@
 from types import SimpleNamespace
 
+import pytest
+
 from app.services import email_service as modulo_email
-from app.services.email_service import AdjuntoEmail, EmailService
+from app.services.email_service import (
+    AdjuntoEmail,
+    EmailNoConfigurado,
+    EmailService,
+    ErrorEnvioEmail,
+)
 
 
 class FakeSMTP:
@@ -100,3 +107,101 @@ def test_enviar_sin_copias_no_agrega_headers(monkeypatch) -> None:
     smtp = FakeSMTP.instancias[-1]
     assert smtp.mensaje["Cc"] is None
     assert smtp.mensaje["Bcc"] is None
+
+
+class FakeRespuestaHTTPX:
+    def __init__(self, status_code: int, text: str = "") -> None:
+        self.status_code = status_code
+        self.text = text
+
+
+def _settings_brevo() -> SimpleNamespace:
+    return SimpleNamespace(
+        smtp_host=None,
+        smtp_port=587,
+        smtp_username=None,
+        smtp_password=None,
+        smtp_sender="noreply@example.com",
+        smtp_starttls=True,
+        smtp_use_ssl=False,
+        brevo_api_key="clave-brevo",
+    )
+
+
+def test_brevo_envia_por_api_https(monkeypatch) -> None:
+    llamadas: list[dict[str, object]] = []
+
+    def _post(url: str, **kwargs: object) -> FakeRespuestaHTTPX:
+        llamadas.append({"url": url, **kwargs})
+        return FakeRespuestaHTTPX(201)
+
+    monkeypatch.setattr(modulo_email.httpx, "post", _post)
+    servicio = EmailService(settings=_settings_brevo())
+
+    assert servicio.configurado is True
+    servicio.enviar(
+        destinatario="destinatario@example.com",
+        asunto="Comprobante 0001-00000001",
+        cuerpo="Cuerpo en texto",
+        cuerpo_html="<p>Cuerpo HTML</p>",
+        adjuntos=[AdjuntoEmail(nombre="comprobante.pdf", contenido=b"%PDF-1.4")],
+        cc=["cc@example.com"],
+        bcc=["bcc@example.com"],
+        reply_to="empresa@example.com",
+    )
+
+    assert len(llamadas) == 1
+    llamada = llamadas[0]
+    assert llamada["url"] == modulo_email.BREVO_API_URL
+    assert llamada["headers"]["api-key"] == "clave-brevo"
+
+    carga = llamada["json"]
+    assert carga["sender"] == {"email": "noreply@example.com"}
+    assert carga["to"] == [{"email": "destinatario@example.com"}]
+    assert carga["subject"] == "Comprobante 0001-00000001"
+    assert carga["textContent"] == "Cuerpo en texto"
+    assert carga["htmlContent"] == "<p>Cuerpo HTML</p>"
+    assert carga["cc"] == [{"email": "cc@example.com"}]
+    assert carga["bcc"] == [{"email": "bcc@example.com"}]
+    assert carga["replyTo"] == {"email": "empresa@example.com"}
+    assert carga["attachment"][0]["name"] == "comprobante.pdf"
+    assert carga["attachment"][0]["content"] == "JVBERi0xLjQ="
+
+
+def test_brevo_error_http_lanza_error(monkeypatch) -> None:
+    monkeypatch.setattr(
+        modulo_email.httpx,
+        "post",
+        lambda *_args, **_kwargs: FakeRespuestaHTTPX(401, '{"message":"clave"}'),
+    )
+    servicio = EmailService(settings=_settings_brevo())
+
+    with pytest.raises(ErrorEnvioEmail) as excinfo:
+        servicio.enviar(
+            destinatario="destinatario@example.com",
+            asunto="Asunto",
+            cuerpo="Cuerpo",
+        )
+    assert "401" in str(excinfo.value)
+
+
+def test_sin_remitente_o_transporte_no_configurado() -> None:
+    sin_nada = SimpleNamespace(
+        smtp_host=None,
+        smtp_port=587,
+        smtp_username=None,
+        smtp_password=None,
+        smtp_sender=None,
+        smtp_starttls=True,
+        smtp_use_ssl=False,
+        brevo_api_key=None,
+    )
+    servicio = EmailService(settings=sin_nada)
+    assert servicio.configurado is False
+
+    with pytest.raises(EmailNoConfigurado):
+        servicio.enviar(
+            destinatario="destinatario@example.com",
+            asunto="Asunto",
+            cuerpo="Cuerpo",
+        )

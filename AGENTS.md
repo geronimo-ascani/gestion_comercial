@@ -505,6 +505,15 @@
   the sender remain global; each company's identity is carried by the
   comprobante snapshot and its `Reply-To`. Never put tenant credentials or
   per-company senders in the environment.
+- Render Free blocks outbound SMTP on ports `25`, `465` and `587`, so raw SMTP
+  cannot deliver from a free web service (paid instances allow 465/587). For
+  that free deployment `EmailService` supports an HTTPS transport: when
+  `BREVO_API_KEY` is set it posts to `https://api.brevo.com/v3/smtp/email`
+  over port 443 with `httpx`, which is not blocked. `BREVO_API_KEY` takes
+  precedence over `SMTP_HOST`; only `SMTP_SENDER` (a verified sender/domain in
+  Brevo) is still required. The SMTP path stays for local development and paid
+  hosts. This is the same transport abstraction used by `EmailColaService`, so
+  retries, `enviado`/`fallido` states and attachments are unchanged.
 - Multi-tenant isolation is implemented across products and stock, categories,
   customers, suppliers, sales orders, budgets, purchase orders, comprobantes,
   payments, and payment methods. Migration `006_multiempresa.sql` adds the

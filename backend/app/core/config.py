@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     smtp_sender: str | None = None
     smtp_starttls: bool = True
     smtp_use_ssl: bool = False
+    # Alternativa HTTPS al SMTP (Render Free bloquea los puertos SMTP).
+    brevo_api_key: SecretStr | None = None
     email_worker_interval_seconds: float = Field(default=5, gt=0, le=300)
     email_worker_max_intentos: int = Field(default=3, gt=0, le=10)
     email_worker_retry_minutes: float = Field(default=5, gt=0, le=1440)
@@ -60,6 +62,11 @@ class Settings(BaseSettings):
     )
     @classmethod
     def secreto_mp_vacio_a_none(cls, valor: object) -> object:
+        return valor if valor else None
+
+    @field_validator("brevo_api_key", mode="before")
+    @classmethod
+    def brevo_api_key_vacia_a_none(cls, valor: object) -> object:
         return valor if valor else None
 
     @field_validator("mp_token_encryption_key")
