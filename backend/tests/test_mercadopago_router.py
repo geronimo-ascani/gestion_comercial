@@ -12,6 +12,7 @@ from app.api.deps import (
 from app.api.v1.routers.auth import get_current_user
 from app.api.v1.routers.mercadopago import router
 from app.services.mercadopago_errores import (
+    MercadoPagoApiError,
     MercadoPagoFirmaInvalida,
     MercadoPagoNoConectado,
     MercadoPagoNoEncontrado,
@@ -197,6 +198,24 @@ def test_errores_de_dominio_se_mapean_a_http() -> None:
     with _client("administrador", service) as client:
         response = client.get("/api/v1/mercadopago/checkouts/7")
     assert response.status_code == 404
+
+    service = FakeMercadoPagoService(
+        MercadoPagoApiError("Rate limit", status_code=429)
+    )
+    with _client("administrador", service) as client:
+        response = client.post(
+            "/api/v1/mercadopago/checkouts",
+            json={"id_comprobante_venta": "FV-0001"},
+        )
+    assert response.status_code == 429
+
+    service = FakeMercadoPagoService(MercadoPagoApiError("Caído"))
+    with _client("administrador", service) as client:
+        response = client.post(
+            "/api/v1/mercadopago/checkouts",
+            json={"id_comprobante_venta": "FV-0001"},
+        )
+    assert response.status_code == 502
 
 
 def test_webhook_responde_rapido_y_registra_la_notificacion() -> None:

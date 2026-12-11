@@ -35,7 +35,9 @@ class MpCheckoutRead(SchemaBase):
     external_reference: str
     monto: Decimal
     moneda: str
-    estado: Literal["pendiente", "conciliado", "rechazado", "fallido"]
+    estado: Literal[
+        "pendiente", "conciliado", "rechazado", "fallido", "anulado"
+    ]
     checkout_url: str
     preference_id: str | None = None
     ultimo_estado_mp: str | None = None

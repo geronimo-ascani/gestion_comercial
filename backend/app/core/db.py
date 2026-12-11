@@ -24,7 +24,11 @@ def open_pool() -> None:
         conninfo=settings.database_url,
         min_size=0,
         max_size=10,
-        kwargs={"row_factory": dict_row},
+        # Autocommit obligatorio: las escrituras se confirman en el momento y
+        # las operaciones atómicas usan `repo.transaction()` de forma explícita.
+        # Sin esto, el `rollback()` final de `get_db` descartaba en silencio
+        # todas las escrituras que no estaban envueltas en una transacción.
+        kwargs={"row_factory": dict_row, "autocommit": True},
         open=False,
     )
     _pool.open()
@@ -72,6 +76,9 @@ def get_db(request: Request) -> Iterator[Connection[dict[str, Any]]]:
         try:
             yield conn
         finally:
+            # El contexto de auditoría vive en la sesión: se limpia siempre antes
+            # de devolver la conexión al pool. El rollback es solo una red de
+            # seguridad; con autocommit no revierte escrituras ya confirmadas.
             with conn.cursor() as cur:
                 for clave in _CONTEXTOS:
                     cur.execute(

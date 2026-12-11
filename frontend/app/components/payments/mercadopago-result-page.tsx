@@ -15,7 +15,31 @@ const estados: Record<MpCheckoutApi["estado"], string> = {
   conciliado: "Pago acreditado",
   rechazado: "Pago rechazado por MercadoPago",
   fallido: "No se pudo completar el checkout",
+  anulado: "Checkout reemplazado",
 };
+
+const descripciones: Record<MpCheckoutApi["estado"], string> = {
+  conciliado:
+    "El cobro quedó registrado y ya impacta el saldo del comprobante.",
+  pendiente:
+    "La notificación de MercadoPago todavía no se concilió. Podés verificarlo ahora o esperar al procesamiento automático.",
+  rechazado:
+    "MercadoPago rechazó el intento de pago. Si querés reintentar, volvé al comprobante y generá el cobro de nuevo.",
+  fallido:
+    "El cobro no se pudo completar. Volvé al comprobante para generar un nuevo checkout.",
+  anulado:
+    "El saldo del comprobante cambió y este checkout fue reemplazado. Generá un cobro nuevo desde el comprobante.",
+};
+
+function claseEstado(estado: MpCheckoutApi["estado"]): string {
+  if (estado === "conciliado") {
+    return "rounded-lg bg-emerald-500/10 px-4 py-3 text-sm text-emerald-700";
+  }
+  if (estado === "pendiente") {
+    return "rounded-lg bg-amber-500/10 px-4 py-3 text-sm text-amber-700";
+  }
+  return "rounded-lg bg-destructive/10 px-4 py-3 text-sm text-destructive";
+}
 
 export function MercadoPagoResultPage() {
   const [searchParams] = useSearchParams();
@@ -48,21 +72,39 @@ export function MercadoPagoResultPage() {
     void cargar();
   }, [cargar]);
 
-  async function verificar() {
-    setBusy(true);
+  async function verificar(silencioso = false) {
+    if (!valido) return;
+    if (!silencioso) setBusy(true);
     setError(null);
     try {
       setCheckout(await conciliarCheckoutMercadoPago(idCheckout));
     } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "No se pudo verificar el pago con MercadoPago."
-      );
+      if (!silencioso) {
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "No se pudo verificar el pago con MercadoPago."
+        );
+      }
     } finally {
-      setBusy(false);
+      if (!silencioso) setBusy(false);
     }
   }
+
+  useEffect(() => {
+    if (!valido || checkout?.estado !== "pendiente") return;
+    let intentos = 0;
+    const timer = window.setInterval(() => {
+      intentos += 1;
+      if (intentos > 20) {
+        window.clearInterval(timer);
+        return;
+      }
+      void verificar(true);
+    }, 8000);
+    return () => window.clearInterval(timer);
+    // Solo se reprograma cuando cambia el estado del checkout.
+  }, [checkout?.estado, idCheckout, valido]);
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
@@ -116,28 +158,16 @@ export function MercadoPagoResultPage() {
                   </div>
                 </dl>
 
-                <p
-                  className={
-                    checkout.estado === "conciliado"
-                      ? "rounded-lg bg-emerald-500/10 px-4 py-3 text-sm text-emerald-700"
-                      : checkout.estado === "pendiente"
-                        ? "rounded-lg bg-amber-500/10 px-4 py-3 text-sm text-amber-700"
-                        : "rounded-lg bg-destructive/10 px-4 py-3 text-sm text-destructive"
-                  }
-                  role="status"
-                >
-                  {checkout.estado === "conciliado"
-                    ? "El cobro quedó registrado y ya impacta el saldo del comprobante."
-                    : checkout.estado === "pendiente"
-                      ? "La notificación de MercadoPago todavía no se concilió. Podés verificarlo ahora o esperar al procesamiento automático."
-                      : "El cobro no se registró. Si ya pagaste, contactá al administrador."}
+                <p className={claseEstado(checkout.estado)} role="status">
+                  {descripciones[checkout.estado]}
                 </p>
 
-                {checkout.estado === "pendiente" && (
-                  <Button disabled={busy} onClick={() => void verificar()}>
-                    {busy ? "Verificando…" : "Verificar pago"}
-                  </Button>
-                )}
+                {checkout.estado !== "conciliado" &&
+                  checkout.estado !== "anulado" && (
+                    <Button disabled={busy} onClick={() => void verificar()}>
+                      {busy ? "Verificando…" : "Verificar pago"}
+                    </Button>
+                  )}
               </>
             ) : (
               <p className="text-sm text-muted-foreground">

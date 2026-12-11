@@ -19,7 +19,8 @@ export type MpCheckoutEstado =
   | "pendiente"
   | "conciliado"
   | "rechazado"
-  | "fallido";
+  | "fallido"
+  | "anulado";
 
 export interface MpCheckoutApi {
   id_checkout: number;

@@ -129,7 +129,8 @@ class MercadoPagoClient:
             ) from exc
         if not respuesta.is_success:
             raise MercadoPagoApiError(
-                f"MercadoPago devolvió {respuesta.status_code}"
+                f"MercadoPago devolvió {respuesta.status_code}",
+                status_code=respuesta.status_code,
             )
         try:
             cuerpo = respuesta.json()

@@ -265,33 +265,53 @@ class MercadoPagoService:
                 "No existe el medio de pago MercadoPago en esta empresa"
             )
 
-        activo = self._repo.obtener_checkout_activo(
-            id_comprobante_venta, id_empresa
+        checkout = self._checkout_reutilizable(
+            id_comprobante_venta, id_empresa, saldo
         )
-        if activo is not None:
-            return activo
+        if checkout is not None and checkout.get("checkout_url"):
+            return checkout
 
-        with self._repo.transaction():
-            checkout = self._repo.crear_checkout(
-                {
-                    "id_empresa": id_empresa,
-                    "id_comprobante_venta": id_comprobante_venta,
-                    "id_medio_pago": id_medio_pago,
-                    "monto": saldo,
-                    "moneda": self._settings.mp_moneda,
-                    # Referencia temporal única; se reemplaza apenas se conoce
-                    # el id autogenerado, dentro de la misma transacción.
-                    "external_reference": f"TMP-{secrets.token_hex(12)}",
-                }
-            )
+        if checkout is None:
+            id_checkout = self._repo.proximo_id_checkout()
+            # La referencia se conoce antes del INSERT: no hay referencia
+            # temporal ni actualización posterior de la fila.
             referencia = referencia_externa(
-                id_empresa, id_comprobante_venta, checkout["id_checkout"]
+                id_empresa, id_comprobante_venta, id_checkout
             )
-            self._repo.actualizar_checkout(
-                checkout["id_checkout"],
-                id_empresa,
-                {"external_reference": referencia},
-            )
+            try:
+                with self._repo.transaction():
+                    checkout = self._repo.crear_checkout(
+                        {
+                            "id_checkout": id_checkout,
+                            "id_empresa": id_empresa,
+                            "id_comprobante_venta": id_comprobante_venta,
+                            "id_medio_pago": id_medio_pago,
+                            "monto": saldo,
+                            "moneda": self._settings.mp_moneda,
+                            "external_reference": referencia,
+                        }
+                    )
+            except errors.UniqueViolation:
+                # Otra petición creó el checkout activo en paralelo.
+                checkout = self._repo.obtener_checkout_activo(
+                    id_comprobante_venta, id_empresa
+                )
+                if checkout is None:
+                    raise
+                return checkout
+        else:
+            referencia = str(checkout["external_reference"])
+            with self._repo.transaction():
+                self._repo.actualizar_checkout(
+                    checkout["id_checkout"],
+                    id_empresa,
+                    {
+                        "estado": "pendiente",
+                        "monto": saldo,
+                        "error": None,
+                        "ultimo_intento_en": datetime.now(timezone.utc),
+                    },
+                )
 
         numero = comprobante.get("numero_comprobante") or id_comprobante_venta
         preferencia = construir_preferencia(
@@ -357,6 +377,35 @@ class MercadoPagoService:
             or checkout
         )
 
+    def _checkout_reutilizable(
+        self,
+        id_comprobante_venta: str,
+        id_empresa: str,
+        saldo: Decimal,
+    ) -> MpRow | None:
+        activo = self._repo.obtener_checkout_activo(
+            id_comprobante_venta, id_empresa
+        )
+        if activo is None:
+            return None
+        if _decimal(activo.get("monto")) == saldo:
+            return activo
+        # El saldo cambió: el checkout anterior ya no es cobrable por ese monto.
+        # Se anula para poder generar uno nuevo con el saldo actual.
+        with self._repo.transaction():
+            self._repo.actualizar_checkout(
+                activo["id_checkout"],
+                id_empresa,
+                {
+                    "estado": "anulado",
+                    "error": (
+                        "El saldo del comprobante cambió; "
+                        "se generó un nuevo checkout"
+                    ),
+                },
+            )
+        return None
+
     def _url_resultado(self, id_checkout: int) -> str:
         separador = "&" if "?" in self._settings.mp_back_url else "?"
         return (
@@ -371,9 +420,42 @@ class MercadoPagoService:
         return checkout
 
     def listar_pendientes(self, id_empresa: str) -> list[MpRow]:
-        return self._repo.listar_checkouts_pendientes(
+        return self._repo.listar_checkouts_a_conciliar(
             self._settings.mp_reconciliar_dias, id_empresa=id_empresa
         )
+
+    def _pagos_coincidentes(
+        self,
+        checkout: MpRow,
+        conexion: MpRow,
+        pagos: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        return [
+            pago
+            for pago in pagos
+            if pago.get("id")
+            and pago_coincide(
+                pago=pago,
+                checkout=checkout,
+                collector_id=conexion.get("user_id"),
+                moneda=self._settings.mp_moneda,
+                es_produccion=self._settings.mp_env == "production",
+            )
+        ]
+
+    @staticmethod
+    def _pago_preferido(pagos: list[dict[str, Any]]) -> dict[str, Any]:
+        """Prioriza un cobro aprobado; si no hay, informa el último estado."""
+        aprobados = [pago for pago in pagos if pago_aprobado(pago)]
+        if aprobados:
+            return sorted(
+                aprobados,
+                key=lambda pago: str(pago.get("date_created") or ""),
+            )[0]
+        rechazados = [pago for pago in pagos if pago_rechazado(pago)]
+        if rechazados:
+            return rechazados[0]
+        return pagos[0]
 
     def conciliar(self, id_checkout: int, id_empresa: str) -> MpRow:
         checkout = self.obtener_checkout(id_checkout, id_empresa)
@@ -385,21 +467,16 @@ class MercadoPagoService:
                 "La empresa no tiene una cuenta de MercadoPago conectada"
             )
         token = self._access_token(conexion)
-        pagos = self._client.buscar_pagos(token, checkout["external_reference"])
-        for pago in pagos:
-            if not pago_coincide(
-                pago=pago,
-                checkout=checkout,
-                collector_id=conexion.get("user_id"),
-                moneda=self._settings.mp_moneda,
-                es_produccion=self._settings.mp_env == "production",
-            ):
-                continue
-            self._aplicar_pago(checkout, pago, conexion)
-            return self.obtener_checkout(id_checkout, id_empresa)
-        raise MercadoPagoEstadoInvalido(
-            "No hay un pago de MercadoPago que coincida con este checkout"
+        pagos = self._pagos_coincidentes(
+            checkout,
+            conexion,
+            self._client.buscar_pagos(token, checkout["external_reference"]),
         )
+        if pagos:
+            self._aplicar_pago(checkout, self._pago_preferido(pagos), conexion)
+        # Si MercadoPago todavía no informó el pago, el checkout sigue pendiente
+        # y la UI puede volver a consultar. Solo un estado inválido da 409.
+        return self.obtener_checkout(id_checkout, id_empresa)
 
     def registrar_notificacion(
         self,
@@ -443,7 +520,9 @@ class MercadoPagoService:
 
     def procesar_notificaciones(self, limite: int = 25) -> int:
         notificaciones = self._repo.reclamar_notificaciones(
-            limite, self._settings.mp_notificacion_stale_minutes
+            limite,
+            self._settings.mp_notificacion_stale_minutes,
+            self._settings.mp_notificacion_reintento_minutos,
         )
         for notificacion in notificaciones:
             self.procesar_notificacion(notificacion)
@@ -451,36 +530,71 @@ class MercadoPagoService:
 
     def procesar_notificacion(self, notificacion: MpRow) -> None:
         id_notificacion = notificacion["id_notificacion"]
+        intentos = int(notificacion.get("intentos") or 0)
         try:
-            for conexion in self._repo.listar_conexiones():
-                try:
-                    token = self._access_token(conexion)
-                    pago = self._client.obtener_pago(
-                        token, str(notificacion["payment_id"])
-                    )
-                except (MercadoPagoApiError, MercadoPagoNoConfigurado):
-                    continue
-                referencia = str(pago.get("external_reference") or "")
-                if not referencia:
-                    continue
-                checkout = self._repo.obtener_checkout_por_referencia(
-                    referencia, conexion["id_empresa"]
-                )
-                if checkout is None:
-                    continue
-                self._aplicar_pago(checkout, pago, conexion)
-                self._finalizar(id_notificacion, "procesado")
-                return
-            self._finalizar(
+            checkout = self._aplicar_notificacion(notificacion)
+        except MercadoPagoApiError as exc:
+            # Una falla transitoria de MercadoPago no pierde la notificación:
+            # se reprograma y se reintenta hasta el límite configurado.
+            logger.warning(
+                "No se pudo consultar la notificación MercadoPago %s: %s",
                 id_notificacion,
-                "fallido",
-                "El pago no corresponde a un checkout local",
+                exc,
             )
+            self._reprogramar(id_notificacion, str(exc), intentos)
+            return
         except Exception as exc:  # noqa: BLE001 - la cola debe sobrevivir
             logger.warning(
                 "Falló la notificación MercadoPago %s: %s", id_notificacion, exc
             )
             self._finalizar(id_notificacion, "fallido", str(exc)[:200])
+            return
+        if checkout is None:
+            self._finalizar(
+                id_notificacion,
+                "fallido",
+                "El pago no corresponde a un checkout local",
+            )
+        else:
+            self._finalizar(id_notificacion, "procesado")
+
+    def _aplicar_notificacion(self, notificacion: MpRow) -> MpRow | None:
+        payment_id = str(notificacion["payment_id"])
+        consultado = False
+        ultimo_error: MercadoPagoApiError | None = None
+        for conexion in self._repo.listar_conexiones():
+            try:
+                token = self._access_token(conexion)
+                pago = self._client.obtener_pago(token, payment_id)
+            except (MercadoPagoApiError, MercadoPagoNoConfigurado) as exc:
+                if isinstance(exc, MercadoPagoApiError):
+                    ultimo_error = exc
+                continue
+            consultado = True
+            referencia = str(pago.get("external_reference") or "")
+            if not referencia:
+                continue
+            checkout = self._repo.obtener_checkout_por_referencia(
+                referencia, conexion["id_empresa"]
+            )
+            if checkout is None:
+                continue
+            self._aplicar_pago(checkout, pago, conexion)
+            return checkout
+        if not consultado:
+            raise ultimo_error or MercadoPagoApiError(
+                "No se pudo consultar el pago en MercadoPago"
+            )
+        return None
+
+    def _reprogramar(
+        self, id_notificacion: int, error: str, intentos: int
+    ) -> None:
+        if intentos >= self._settings.mp_notificacion_max_intentos:
+            self._finalizar(id_notificacion, "fallido", error[:200])
+            return
+        with self._repo.transaction():
+            self._repo.reprogramar_notificacion(id_notificacion, error[:200])
 
     def _finalizar(
         self,
@@ -601,29 +715,34 @@ class MercadoPagoService:
 
     def procesar_checkouts_pendientes(self, limite: int = 50) -> int:
         conciliados = 0
-        for checkout in self._repo.listar_checkouts_pendientes(
-            self._settings.mp_reconciliar_dias, limite=limite
+        for checkout in self._repo.listar_checkouts_a_conciliar(
+            self._settings.mp_reconciliar_dias,
+            limite,
+            minutos_reintento=self._settings.mp_reintento_minutos,
         ):
             id_empresa = checkout["id_empresa"]
             conexion = self._repo.obtener_conexion(id_empresa)
             if conexion is None:
                 continue
+            with self._repo.transaction():
+                self._repo.marcar_intento(
+                    checkout["id_checkout"], id_empresa
+                )
             try:
                 token = self._access_token(conexion)
-                pagos = self._client.buscar_pagos(
-                    token, checkout["external_reference"]
+                pagos = self._pagos_coincidentes(
+                    checkout,
+                    conexion,
+                    self._client.buscar_pagos(
+                        token, checkout["external_reference"]
+                    ),
                 )
-                for pago in pagos:
-                    if pago_coincide(
-                        pago=pago,
-                        checkout=checkout,
-                        collector_id=conexion.get("user_id"),
-                        moneda=self._settings.mp_moneda,
-                        es_produccion=self._settings.mp_env == "production",
-                    ) and pago_aprobado(pago):
-                        self._aplicar_pago(checkout, pago, conexion)
-                        conciliados += 1
-                        break
+                if not pagos:
+                    continue
+                elegido = self._pago_preferido(pagos)
+                self._aplicar_pago(checkout, elegido, conexion)
+                if pago_aprobado(elegido):
+                    conciliados += 1
             except Exception as exc:  # noqa: BLE001 - un tenant no bloquea al resto
                 logger.warning(
                     "Falló la conciliación del checkout %s: %s",

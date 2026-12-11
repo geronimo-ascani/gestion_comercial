@@ -30,7 +30,11 @@ class MercadoPagoFirmaInvalida(MercadoPagoError):
 
 
 class MercadoPagoApiError(MercadoPagoError):
-    pass
+    """Falla al comunicarse con MercadoPago; `status_code` es el HTTP remoto."""
+
+    def __init__(self, mensaje: str, *, status_code: int | None = None) -> None:
+        super().__init__(mensaje)
+        self.status_code = status_code
 
 
 class MercadoPagoNoEncontrado(MercadoPagoError):

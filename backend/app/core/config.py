@@ -54,7 +54,12 @@ class Settings(BaseSettings):
     mp_moneda: str = "ARS"
     mp_reconciliar_dias: int = Field(default=7, ge=1, le=90)
     mp_worker_interval_seconds: float = Field(default=30, gt=0, le=300)
+    mp_reintento_minutos: float = Field(default=5, gt=0, le=1440)
     mp_notificacion_stale_minutes: float = Field(default=10, gt=0, le=1440)
+    mp_notificacion_reintento_minutos: float = Field(
+        default=1, gt=0, le=1440
+    )
+    mp_notificacion_max_intentos: int = Field(default=5, gt=0, le=20)
 
     @field_validator(
         "mp_client_secret", "mp_webhook_secret", "mp_token_encryption_key",

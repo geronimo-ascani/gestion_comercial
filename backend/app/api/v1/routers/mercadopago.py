@@ -81,9 +81,12 @@ def _error_http(exc: Exception) -> HTTPException:
             detail=str(exc),
         )
     if isinstance(exc, MercadoPagoApiError):
-        return HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
+        codigo = (
+            status.HTTP_429_TOO_MANY_REQUESTS
+            if exc.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+            else status.HTTP_502_BAD_GATEWAY
         )
+        return HTTPException(status_code=codigo, detail=str(exc))
     if isinstance(exc, (MercadoPagoError, PagoError)):
         return HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)

@@ -20,7 +20,7 @@
   `009_costo_unitario_venta.sql`, `010_factura_proveedor.sql`,
   `011_factura_proveedor_archivo.sql`, `012_email_automatico.sql`,
   `013_email_cola_referencia.sql`, `014_auditoria_multiempresa.sql`,
-  `015_mercadopago.sql`.
+  `015_mercadopago.sql`, `016_mercadopago_reintentos.sql`.
 - Start the backend from `backend/` with `fastapi dev app/main.py`.
 - Start the frontend from `frontend/` with `npm run dev`.
 - Backend tests: `.\.venv\Scripts\python.exe -m pytest -q` from `backend/`
@@ -327,6 +327,11 @@
   decimal places and quantities to three, matching the database schema.
 - All order mutations affecting inventory, detail rows, or order state must be
   in a single transaction and safe against concurrent updates.
+- The connection pool runs in `autocommit=True`. Any operation that must be
+  atomic wraps its repository calls in `repo.transaction()` (a real
+  `BEGIN`/`COMMIT` because no implicit transaction is open). Never rely on the
+  implicit transaction or on a final rollback: `get_db` only clears the audit
+  session context and keeps a defensive rollback as a safety net.
 - Add focused tests for service rules, route permissions/status codes, rollback,
   idempotency, and inventory effects.
 
@@ -621,16 +626,32 @@
   `mp_conexion`. Checkout Pro is created with the seller OAuth token and
   `marketplace_fee = 0`; pure preference/signature/matching logic lives in
   `mercadopago_calculos.py` and HTTP access in `mercadopago_client.py` using
-  existing `httpx`. `POST /mercadopago/checkouts` is idempotent per pending
-  checkout and only charges the comprobante balance. Webhooks are public,
+  existing `httpx`. `POST /mercadopago/checkouts` is idempotent per active
+  checkout and only charges the comprobante balance: the external reference is
+  built from a pre-reserved checkout ID before the `INSERT` (no temporary
+  reference), and `mp_checkout.ultimo_intento_en` plus the partial unique index
+  on `(id_empresa, id_comprobante_venta)` over `pendiente`/`rechazado`/`fallido`
+  prevent two payable preferences for the same comprobante. A non-conciliated
+  checkout with a changed amount is `anulado` and replaced. Webhooks are public,
   validate HMAC-SHA256 when `MP_WEBHOOK_SECRET` exists, persist the event and
   answer immediately; `mercadopago_worker.py` claims notifications with
   `FOR UPDATE SKIP LOCKED`, queries the payment and requires exact
   `external_reference`, amount, currency, collector and `live_mode` before
-  registering an approved payment with `origen='mercadopago'`. Manual
-  reconciliation and the admin tray are available under `/mercadopago`.
-  Migration `015_mercadopago.sql` was applied locally and probed with temporary
-  data and rollback. The frontend connects the account from "Mi empresa",
+  registering an approved payment with `origen='mercadopago'`. Transient
+  MercadoPago or network failures reprogram the notification (bounded by
+  `MP_NOTIFICACION_MAX_INTENTOS`); only terminal errors mark it `fallido`.
+  Reconciliation retries `pendiente`, `rechazado` and `fallido` checkouts after
+  `MP_REINTENTO_MINUTOS`, prioritizes an approved payment, and returns the
+  current checkout with `200` when MercadoPago has not reported a payment yet
+  (`409` only for genuinely invalid states). Manual reconciliation and the admin
+  tray are available under `/mercadopago`. Migrations `015_mercadopago.sql` and
+  `016_mercadopago_reintentos.sql` were applied locally and to the Neon
+  production database, and probed against it with temporary data, cleanup and a
+  rollback check. The probe covers reference-before-insert, active-checkout
+  reuse, the partial unique index, amount change → `anulado`, automatic
+  reconciliation with a real payment row, notification dedupe/claim/retry, login
+  attempt persistence and audit writes inside the transaction. The frontend
+  connects the account from "Mi empresa",
   starts collections from comprobantes and the order detail, shows backend
   status at `/payments/mercadopago/resultado`, and exposes the admin tray in
   Pagos. `MP_REDIRECT_URI`, `MP_NOTIFICATION_URL` and `MP_BACK_URL` still use
@@ -638,6 +659,13 @@
   testing OAuth/webhooks. Use `MP_ENV=test` and `test_token=true` with sandbox
   seller credentials; the panel test access token belongs to the sandbox
   seller and must not be used as the platform credential.
+- Persistence fixes: the pool runs with `autocommit=True`, so a single-statement
+  write no longer disappears when the request had already run a read, while
+  multi-statement operations keep their explicit `repo.transaction()`. The
+  MercadoPago repository reads `RETURNING` columns by name (dict cursors) instead
+  of by position, which previously broke checkout creation and the webhook.
+  Focused tests use a dict-row cursor and a fake repository that rejects unknown
+  checkout fields, so the previous bugs cannot be masked again.
 - `README.md` and `backend/README.md` are intentionally empty; this file is the
   maintained project context.
 
@@ -657,5 +685,5 @@
   session-level `set_config` for the audit context.
 - `GET /ping` is a database-free liveness endpoint intended for keep-alive on
   free hosts; `GET /health` still checks the database.
-- Apply migrations `001`-`015` once, in order, to the target database. They are
+- Apply migrations `001`-`016` once, in order, to the target database. They are
   not run automatically by the application.

@@ -10,11 +10,14 @@ MpRow = dict[str, Any]
 
 _CAMPOS_CHECKOUT = frozenset(
     {
+        "external_reference",
         "preference_id",
         "checkout_url",
         "estado",
         "ultimo_estado_mp",
         "id_mp_pago",
+        "monto",
+        "ultimo_intento_en",
         "error",
     }
 )
@@ -129,7 +132,7 @@ class MercadoPagoRepository:
             )
 
     def medio_pago_id(self, id_empresa: str) -> str | None:
-        with self._conn.cursor() as cur:
+        with self._conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 """
                 SELECT id_medio_pago FROM medio_pago
@@ -139,19 +142,20 @@ class MercadoPagoRepository:
                 (id_empresa,),
             )
             fila = cur.fetchone()
-            return str(fila[0]) if fila else None
+            return str(fila["id_medio_pago"]) if fila else None
 
     def crear_checkout(self, datos: dict[str, Any]) -> MpRow:
         with self._conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 """
                 INSERT INTO mp_checkout (
-                    id_empresa, id_comprobante_venta, id_medio_pago, monto,
-                    moneda, external_reference, checkout_url
+                    id_checkout, id_empresa, id_comprobante_venta,
+                    id_medio_pago, monto, moneda, external_reference,
+                    checkout_url, ultimo_intento_en
                 ) VALUES (
-                    %(id_empresa)s, %(id_comprobante_venta)s,
+                    %(id_checkout)s, %(id_empresa)s, %(id_comprobante_venta)s,
                     %(id_medio_pago)s, %(monto)s, %(moneda)s,
-                    %(external_reference)s, ''
+                    %(external_reference)s, '', now()
                 )
                 RETURNING *
                 """,
@@ -160,6 +164,20 @@ class MercadoPagoRepository:
             fila = cur.fetchone()
             assert fila is not None
             return fila
+
+    def proximo_id_checkout(self) -> int:
+        """Reserva el id antes del INSERT para conocer la referencia externa."""
+        with self._conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT nextval(
+                    pg_get_serial_sequence('mp_checkout', 'id_checkout')
+                ) AS id_checkout
+                """
+            )
+            fila = cur.fetchone()
+            assert fila is not None
+            return int(fila["id_checkout"])
 
     def obtener_checkout(
         self, id_checkout: int, id_empresa: str | None = None
@@ -202,18 +220,20 @@ class MercadoPagoRepository:
                 SELECT * FROM mp_checkout
                 WHERE id_comprobante_venta = %s
                   AND id_empresa = %s
-                  AND estado = 'pendiente'
-                ORDER BY creado_en DESC
+                  AND estado IN ('pendiente', 'rechazado', 'fallido')
+                ORDER BY creado_en DESC, id_checkout DESC
                 LIMIT 1
                 """,
                 (id_comprobante_venta, id_empresa),
             )
             return cur.fetchone()
 
-    def listar_checkouts_pendientes(
+    def listar_checkouts_a_conciliar(
         self,
         dias: int,
         limite: int = 50,
+        *,
+        minutos_reintento: float = 0,
         id_empresa: str | None = None,
     ) -> list[MpRow]:
         desde = datetime.now(timezone.utc) - timedelta(days=dias)
@@ -226,14 +246,31 @@ class MercadoPagoRepository:
                 FROM mp_checkout mc
                 JOIN comprobante_venta cv
                   ON cv.id_comprobante_venta = mc.id_comprobante_venta
-                WHERE mc.estado = 'pendiente' AND mc.creado_en >= %s
+                WHERE mc.estado IN ('pendiente', 'rechazado', 'fallido')
+                  AND mc.creado_en >= %s
+                  AND (
+                      mc.ultimo_intento_en IS NULL
+                      OR mc.ultimo_intento_en
+                         < now() - (%s * interval '1 minute')
+                  )
                   AND (%s::text IS NULL OR mc.id_empresa = %s)
                 ORDER BY mc.creado_en
                 LIMIT %s
                 """,
-                (desde, empresa, empresa, limite),
+                (desde, minutos_reintento, empresa, empresa, limite),
             )
             return cur.fetchall()
+
+    def marcar_intento(self, id_checkout: int, id_empresa: str) -> None:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE mp_checkout
+                SET ultimo_intento_en = now(), actualizado_en = now()
+                WHERE id_checkout = %s AND id_empresa = %s
+                """,
+                (id_checkout, id_empresa),
+            )
 
     def actualizar_checkout(
         self,
@@ -257,7 +294,7 @@ class MercadoPagoRepository:
             )
 
     def registrar_notificacion(self, datos: dict[str, Any]) -> int | None:
-        with self._conn.cursor() as cur:
+        with self._conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 """
                 INSERT INTO mp_notificacion (
@@ -272,10 +309,13 @@ class MercadoPagoRepository:
                 datos,
             )
             fila = cur.fetchone()
-            return int(fila[0]) if fila else None
+            return int(fila["id_notificacion"]) if fila else None
 
     def reclamar_notificaciones(
-        self, limite: int, stale_minutes: float
+        self,
+        limite: int,
+        stale_minutes: float,
+        retry_minutes: float,
     ) -> list[MpRow]:
         with self._conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
@@ -285,18 +325,36 @@ class MercadoPagoRepository:
                     reclamado_en = now()
                 WHERE n.id_notificacion IN (
                     SELECT id_notificacion FROM mp_notificacion
-                    WHERE estado = 'pendiente'
+                    WHERE (estado = 'pendiente'
+                           AND (reclamado_en IS NULL
+                                OR reclamado_en
+                                   < now() - (%s * interval '1 minute')))
                        OR (estado = 'procesando'
-                           AND reclamado_en < now() - (%s * interval '1 minute'))
+                           AND reclamado_en
+                               < now() - (%s * interval '1 minute'))
                     ORDER BY creado_en
                     LIMIT %s
                     FOR UPDATE SKIP LOCKED
                 )
                 RETURNING *
                 """,
-                (stale_minutes, limite),
+                (retry_minutes, stale_minutes, limite),
             )
             return cur.fetchall()
+
+    def reprogramar_notificacion(
+        self, id_notificacion: int, error: str | None = None
+    ) -> None:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE mp_notificacion
+                SET estado = 'pendiente', error = %s, reclamado_en = now(),
+                    procesado_en = NULL
+                WHERE id_notificacion = %s AND estado = 'procesando'
+                """,
+                (error, id_notificacion),
+            )
 
     def finalizar_notificacion(
         self, id_notificacion: int, estado: str, error: str | None = None

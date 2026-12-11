@@ -11,6 +11,7 @@ from pydantic import SecretStr
 
 from app.services import mercadopago_service as modulo
 from app.services.mercadopago_errores import (
+    MercadoPagoApiError,
     MercadoPagoConfirmacionInvalida,
     MercadoPagoFirmaInvalida,
 )
@@ -25,8 +26,13 @@ class FakeCipher:
 
 
 class FakeClient:
-    def __init__(self, pago: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        pago: dict[str, Any] | None = None,
+        pagos: list[dict[str, Any]] | None = None,
+    ) -> None:
         self.pago = pago or _pago()
+        self.pagos = pagos
         self.preferencias: list[dict[str, Any]] = []
         self.consultas: list[str] = []
 
@@ -66,7 +72,22 @@ class FakeClient:
     def buscar_pagos(
         self, access_token: str, external_reference: str
     ) -> list[dict[str, Any]]:
+        if self.pagos is not None:
+            return self.pagos
         return [self.pago]
+
+
+_CAMPOS_CHECKOUT = {
+    "external_reference",
+    "preference_id",
+    "checkout_url",
+    "estado",
+    "ultimo_estado_mp",
+    "id_mp_pago",
+    "monto",
+    "ultimo_intento_en",
+    "error",
+}
 
 
 class FakeRepo:
@@ -75,7 +96,11 @@ class FakeRepo:
         self.notificaciones: list[dict[str, Any]] = []
         self.notificaciones_registradas: list[dict[str, Any]] = []
         self.finalizadas: list[tuple[int, str, str | None]] = []
+        self.reprogramadas: list[tuple[int, str | None]] = []
         self.actualizaciones: list[dict[str, Any]] = []
+        self.intentos: list[tuple[int, str]] = []
+        self.consultas_conciliacion: list[dict[str, Any]] = []
+        self.proximo_id = 7
         self.conexion = {
             "id_empresa": "EMP-0001",
             "access_token": "cifrado:APP_USR-access",
@@ -113,9 +138,11 @@ class FakeRepo:
     def medio_pago_id(self, id_empresa: str) -> str:
         return "MPG-0001"
 
+    def proximo_id_checkout(self) -> int:
+        return self.proximo_id
+
     def crear_checkout(self, datos: dict[str, Any]) -> dict[str, Any]:
         self.checkout = {
-            "id_checkout": 7,
             "estado": "pendiente",
             "ultimo_estado_mp": None,
             "id_mp_pago": None,
@@ -130,7 +157,10 @@ class FakeRepo:
     def obtener_checkout_activo(
         self, id_comprobante_venta: str, id_empresa: str
     ) -> dict[str, Any] | None:
-        if self.checkout and self.checkout.get("checkout_url"):
+        if self.checkout and self.checkout.get("estado") not in (
+            "conciliado",
+            "anulado",
+        ):
             return dict(self.checkout)
         return None
 
@@ -142,28 +172,63 @@ class FakeRepo:
     def obtener_checkout_por_referencia(
         self, external_reference: str, id_empresa: str
     ) -> dict[str, Any] | None:
-        return dict(self.checkout) if self.checkout else None
+        if (
+            self.checkout
+            and self.checkout.get("external_reference") == external_reference
+        ):
+            return dict(self.checkout)
+        return None
 
-    def listar_checkouts_pendientes(
-        self, dias: int, limite: int = 50, id_empresa: str | None = None
+    def listar_checkouts_a_conciliar(
+        self,
+        dias: int,
+        limite: int = 50,
+        *,
+        minutos_reintento: float = 0,
+        id_empresa: str | None = None,
     ) -> list[dict[str, Any]]:
+        self.consultas_conciliacion.append(
+            {
+                "dias": dias,
+                "limite": limite,
+                "minutos_reintento": minutos_reintento,
+                "id_empresa": id_empresa,
+            }
+        )
         return [dict(self.checkout)] if self.checkout else []
+
+    def marcar_intento(self, id_checkout: int, id_empresa: str) -> None:
+        self.intentos.append((id_checkout, id_empresa))
 
     def actualizar_checkout(
         self, id_checkout: int, id_empresa: str, cambios: dict[str, Any]
     ) -> None:
-        self.actualizaciones.append(dict(cambios))
+        aceptados = {
+            clave: valor
+            for clave, valor in cambios.items()
+            if clave in _CAMPOS_CHECKOUT
+        }
+        self.actualizaciones.append(dict(aceptados))
         if self.checkout:
-            self.checkout.update(cambios)
+            self.checkout.update(aceptados)
 
     def registrar_notificacion(self, datos: dict[str, Any]) -> int:
         self.notificaciones_registradas.append(dict(datos))
         return 1
 
     def reclamar_notificaciones(
-        self, limite: int, stale_minutes: float
+        self, limite: int, stale_minutes: float, retry_minutes: float
     ) -> list[dict[str, Any]]:
+        self.reclamo = (limite, stale_minutes, retry_minutes)
         return self.notificaciones
+
+    def reprogramar_notificacion(
+        self, id_notificacion: int, error: str | None = None
+    ) -> None:
+        self.reprogramadas.append((id_notificacion, error))
+        for notificacion in self.notificaciones:
+            if notificacion["id_notificacion"] == id_notificacion:
+                notificacion["estado"] = "pendiente"
 
     def finalizar_notificacion(
         self, id_notificacion: int, estado: str, error: str | None = None
@@ -172,6 +237,8 @@ class FakeRepo:
 
 
 class FakeComprobantes:
+    saldo = Decimal("100.00")
+
     def obtener(self, id_comprobante: str, bloquear: bool = False) -> dict[str, Any]:
         return {
             "id_comprobante_venta": id_comprobante,
@@ -180,8 +247,8 @@ class FakeComprobantes:
             "cliente_nombre": "Cliente",
             "cliente_apellido": "Prueba",
             "estado_pago": "emitida",
-            "saldo_pendiente": Decimal("100.00"),
-            "monto": Decimal("100.00"),
+            "saldo_pendiente": type(self).saldo,
+            "monto": type(self).saldo,
             "id_pedido_cliente": "PV-0001",
         }
 
@@ -230,7 +297,10 @@ def _settings(webhook_secret: str | None = None) -> SimpleNamespace:
         mp_site_id="MLA",
         mp_moneda="ARS",
         mp_reconciliar_dias=7,
+        mp_reintento_minutos=5,
         mp_notificacion_stale_minutes=10,
+        mp_notificacion_reintento_minutos=1,
+        mp_notificacion_max_intentos=5,
         mp_worker_interval_seconds=30,
     )
 
@@ -396,3 +466,129 @@ def test_webhook_valida_firma_y_procesa_notificacion(
         "external_reference"
     ]
     assert repo.finalizadas == [(1, "procesado", None)]
+
+
+def _notificacion(intentos: int = 1) -> dict[str, Any]:
+    return {
+        "id_notificacion": 9,
+        "payment_id": "123456",
+        "estado": "procesando",
+        "intentos": intentos,
+    }
+
+
+def test_conciliar_sin_pago_devuelve_pendiente(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = FakeRepo()
+    repo.checkout = _checkout()
+    servicio, pago_service = _servicio(monkeypatch, repo, FakeClient(pagos=[]))
+
+    resultado = servicio.conciliar(7, "EMP-0001")
+
+    assert resultado["estado"] == "pendiente"
+    assert pago_service.registros == []
+
+
+def test_conciliar_prioriza_un_pago_aprobado(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = FakeRepo()
+    repo.checkout = _checkout()
+    rechazado = {**_pago(), "id": 222, "status": "rejected"}
+    aprobado = {**_pago(), "id": 333, "status": "approved"}
+    cliente = FakeClient(pagos=[rechazado, aprobado])
+    servicio, pago_service = _servicio(monkeypatch, repo, cliente)
+
+    resultado = servicio.conciliar(7, "EMP-0001")
+
+    assert resultado["estado"] == "conciliado"
+    assert repo.checkout["id_mp_pago"] == "333"
+    assert len(pago_service.registros) == 1
+
+
+def test_reintento_de_checkouts_usa_cooldown_y_rechazados(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = FakeRepo()
+    repo.checkout = {**_checkout(), "estado": "rechazado"}
+    servicio, _ = _servicio(monkeypatch, repo, FakeClient())
+
+    conciliados = servicio.procesar_checkouts_pendientes()
+
+    assert conciliados == 1
+    assert repo.consultas_conciliacion[0]["minutos_reintento"] == 5
+    assert repo.intentos == [(7, "EMP-0001")]
+    assert repo.checkout["estado"] == "conciliado"
+
+
+def test_checkout_con_saldo_distinto_se_anula_y_se_reemplaza(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = FakeRepo()
+    repo.checkout = _checkout()
+    cliente = FakeClient()
+    monkeypatch.setattr(FakeComprobantes, "saldo", Decimal("80.00"))
+    servicio, _ = _servicio(monkeypatch, repo, cliente)
+
+    checkout = servicio.crear_checkout("FV-0001", "EMP-0001")
+
+    assert repo.actualizaciones[0]["estado"] == "anulado"
+    assert checkout["estado"] == "pendiente"
+    assert checkout["monto"] == Decimal("80.00")
+    assert checkout["external_reference"] == "GC-EMP-0001-FV-0001-7"
+    assert cliente.preferencias[0]["items"][0]["unit_price"] == 80.0
+
+
+def test_notificacion_transitoria_se_reprograma(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = FakeRepo()
+    repo.notificaciones = [_notificacion()]
+    cliente = FakeClient()
+
+    def falla(access_token: str, id_pago: str) -> dict[str, Any]:
+        raise MercadoPagoApiError("timeout")
+
+    monkeypatch.setattr(cliente, "obtener_pago", falla)
+    servicio, _ = _servicio(monkeypatch, repo, cliente)
+
+    servicio.procesar_notificaciones()
+
+    assert repo.reprogramadas == [(9, "timeout")]
+    assert repo.finalizadas == []
+
+
+def test_notificacion_transitoria_agota_los_intentos(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = FakeRepo()
+    repo.notificaciones = [_notificacion(intentos=5)]
+    cliente = FakeClient()
+
+    def falla(access_token: str, id_pago: str) -> dict[str, Any]:
+        raise MercadoPagoApiError("timeout")
+
+    monkeypatch.setattr(cliente, "obtener_pago", falla)
+    servicio, _ = _servicio(monkeypatch, repo, cliente)
+
+    servicio.procesar_notificaciones()
+
+    assert repo.reprogramadas == []
+    assert repo.finalizadas == [(9, "fallido", "timeout")]
+
+
+def test_notificacion_sin_checkout_es_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = FakeRepo()
+    repo.checkout = _checkout()
+    repo.notificaciones = [_notificacion()]
+    cliente = FakeClient({**_pago(), "external_reference": "GC-OTRA"})
+    servicio, _ = _servicio(monkeypatch, repo, cliente)
+
+    servicio.procesar_notificaciones()
+
+    assert repo.finalizadas == [
+        (9, "fallido", "El pago no corresponde a un checkout local")
+    ]
