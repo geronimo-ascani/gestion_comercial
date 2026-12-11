@@ -1,5 +1,4 @@
 from collections.abc import Iterator
-from ipaddress import ip_address
 from typing import Any
 
 from fastapi import Request
@@ -7,6 +6,7 @@ from psycopg import Connection
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
+from app.core.cliente_ip import obtener_ip_cliente
 from app.core.config import get_settings
 
 _pool: ConnectionPool | None = None
@@ -48,22 +48,12 @@ def get_pool() -> ConnectionPool:
     return _pool
 
 
-def _ip_valida(valor: str) -> str:
-    try:
-        ip_address(valor)
-    except ValueError:
-        return ""
-    return valor
-
-
 def get_db(request: Request) -> Iterator[Connection[dict[str, Any]]]:
     with get_pool().connection() as conn:
         contexto = {
             "id_empleado": "",
             "id_correlacion": getattr(request.state, "id_correlacion", ""),
-            "ip_cliente": _ip_valida(
-                request.client.host if request.client else ""
-            ),
+            "ip_cliente": obtener_ip_cliente(request),
             "user_agent": request.headers.get("user-agent", "")[:500],
         }
         with conn.cursor() as cur:

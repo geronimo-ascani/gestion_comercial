@@ -2,8 +2,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from starlette.requests import Request
+
 from app.api.security import get_current_user
-from app.core.db import _ip_valida
+from app.core.cliente_ip import obtener_ip_cliente
 
 
 class _Cursor:
@@ -61,8 +63,22 @@ def test_get_current_user_deja_id_empleado_en_la_conexion() -> None:
 
 
 def test_ip_invalida_no_se_propaga_al_trigger() -> None:
-    assert _ip_valida("testclient") == ""
-    assert _ip_valida("127.0.0.1") == "127.0.0.1"
+    request = Request(
+        {
+            "type": "http",
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": "/",
+            "raw_path": b"/",
+            "query_string": b"",
+            "root_path": "",
+            "headers": [],
+            "client": ("testclient", 50000),
+            "server": ("testserver", 80),
+        }
+    )
+    assert obtener_ip_cliente(request) == ""
 
 
 def test_migracion_auditoria_cuenta_con_masking_e_inmutabilidad() -> None:

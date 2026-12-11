@@ -16,6 +16,7 @@ from app.api.security import (
     get_current_user,
     require_roles,
 )
+from app.core.cliente_ip import obtener_ip_cliente
 from app.schemas.auth import (
     CredencialesLogin,
     RegistroEmpleado,
@@ -59,7 +60,7 @@ def iniciar_sesion(
 ) -> TokenRead:
     try:
         service.verificar_limite_intentos(
-            f"login:{request.client.host if request.client else 'unknown'}",
+            f"login:{obtener_ip_cliente(request) or 'unknown'}",
             5,
             60,
         )
@@ -88,7 +89,7 @@ def registrar(
 ) -> RegistroResponse:
     try:
         service.verificar_limite_intentos(
-            f"register:{request.client.host if request.client else 'unknown'}",
+            f"register:{obtener_ip_cliente(request) or 'unknown'}",
             5,
             3600,
         )
@@ -252,7 +253,7 @@ def solicitar_recuperacion(
 ) -> dict[str, str]:
     try:
         service.verificar_limite_intentos(
-            f"password-reset:{request.client.host if request.client else 'unknown'}",
+            f"password-reset:{obtener_ip_cliente(request) or 'unknown'}",
             3,
             3600,
         )

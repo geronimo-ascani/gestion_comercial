@@ -8,7 +8,6 @@ from app.api.v1.routers import (
     clientes,
     comprobantes,
     cuentas_corrientes,
-    diagnostico,
     empresas,
     facturas_proveedor,
     mercadopago,
@@ -37,4 +36,3 @@ api_router.include_router(facturas_proveedor.router)
 api_router.include_router(reportes_cobros_pagos.router)
 api_router.include_router(cuentas_corrientes.router)
 api_router.include_router(mercadopago.router)
-api_router.include_router(diagnostico.router)
