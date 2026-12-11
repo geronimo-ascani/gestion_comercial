@@ -679,6 +679,14 @@
 - `backend/Dockerfile` runs a single FastAPI process because the email and
   MercadoPago workers are in-process threads; it honors Render's `PORT`.
   `render.yaml` is an optional Render blueprint for that service.
+- Behind Render the start command passes
+  `--forwarded-allow-ips="10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"`. FastAPI
+  enables `--proxy-headers` by default, but without trusting the balancer's
+  private ranges uvicorn keeps `request.client.host` as the balancer IP
+  (`10.x`), which made the `auth_rate_limit` buckets shared by every user and
+  stored the proxy IP in `log_auditoria.ip_cliente`. Never use `*` there:
+  uvicorn would take the first `X-Forwarded-For` value, which the client
+  controls.
 - A free deployment uses Vercel or Netlify for the SPA, Render Free for the API
   and Neon Free for PostgreSQL. Neon must use the direct connection string
   (not the `-pooler` endpoint) with `sslmode=require`, because the app relies on
