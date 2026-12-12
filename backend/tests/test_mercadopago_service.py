@@ -302,6 +302,7 @@ def _settings(webhook_secret: str | None = None) -> SimpleNamespace:
         mp_notificacion_reintento_minutos=1,
         mp_notificacion_max_intentos=5,
         mp_worker_interval_seconds=30,
+        jwt_secret_key=SecretStr("secreto-de-prueba-jwt-0123456789abcdef"),
     )
 
 
@@ -592,3 +593,57 @@ def test_notificacion_sin_checkout_es_terminal(
     assert repo.finalizadas == [
         (9, "fallido", "El pago no corresponde a un checkout local")
     ]
+
+
+def test_callback_guarda_la_conexion_con_user_id_numerico(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """MercadoPago devuelve user_id numerico; la conexion debe guardarse."""
+    repo = FakeRepo()
+    repo.conexion = {}
+    servicio, _ = _servicio(monkeypatch, repo, FakeClient())
+    state = servicio.conectar("EMP-0001", "EMP-0001").split("state=")[-1]
+
+    conectado, motivo = servicio.callback("TG-code", state)
+
+    assert (conectado, motivo) == (True, "conectado")
+    assert repo.conexion["user_id"] == "999"
+    assert isinstance(repo.conexion["user_id"], str)
+    assert repo.conexion["live_mode"] is False
+    assert repo.conexion["access_token"] == "cifrado:APP_USR-access"
+
+
+def test_callback_rechaza_respuesta_sin_access_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class ClienteSinAccessToken(FakeClient):
+        def intercambiar_codigo(self, code: str, state: str) -> dict[str, Any]:
+            return {"refresh_token": "TG-refresh", "user_id": 999}
+
+    repo = FakeRepo()
+    repo.conexion = {}
+    servicio, _ = _servicio(monkeypatch, repo, ClienteSinAccessToken())
+    state = servicio.conectar("EMP-0001", "EMP-0001").split("state=")[-1]
+
+    assert servicio.callback("TG-code", state) == (False, "respuesta_invalida")
+    assert repo.conexion == {}
+
+
+def test_callback_tolera_respuesta_sin_refresh_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class ClienteSinRefresh(FakeClient):
+        def intercambiar_codigo(self, code: str, state: str) -> dict[str, Any]:
+            return {
+                "access_token": "APP_USR-access",
+                "user_id": 999,
+                "live_mode": False,
+            }
+
+    repo = FakeRepo()
+    repo.conexion = {}
+    servicio, _ = _servicio(monkeypatch, repo, ClienteSinRefresh())
+    state = servicio.conectar("EMP-0001", "EMP-0001").split("state=")[-1]
+
+    assert servicio.callback("TG-code", state) == (True, "conectado")
+    assert repo.conexion["refresh_token"] == "cifrado:"

@@ -54,6 +54,17 @@ def _decimal(valor: Any, por_defecto: Decimal = Decimal("0")) -> Decimal:
         return por_defecto
 
 
+def _texto_valido(valor: Any) -> bool:
+    return isinstance(valor, str) and bool(valor.strip())
+
+
+def _identificador_valido(valor: Any) -> bool:
+    """MercadoPago devuelve user_id numérico; se normaliza a texto."""
+    if isinstance(valor, bool) or not isinstance(valor, (int, str)):
+        return False
+    return bool(str(valor).strip())
+
+
 class MercadoPagoService:
     def __init__(
         self,
@@ -132,13 +143,18 @@ class MercadoPagoService:
             return False, "intercambio_fallido"
 
         access_token = tokens.get("access_token")
-        refresh_token = tokens.get("refresh_token")
         user_id = tokens.get("user_id")
-        if not all(
-            isinstance(valor, str) and valor
-            for valor in (access_token, refresh_token, user_id)
-        ):
+        if not _texto_valido(access_token) or not _identificador_valido(user_id):
+            logger.warning(
+                "Respuesta de /oauth/token incompleta: claves=%s", sorted(tokens)
+            )
             return False, "respuesta_invalida"
+        refresh_token = tokens.get("refresh_token")
+        if not _texto_valido(refresh_token):
+            logger.warning(
+                "MercadoPago no devolvió refresh_token al conectar la cuenta"
+            )
+            refresh_token = ""
 
         segundos = _decimal(tokens.get("expires_in")).to_integral_value()
         vence = datetime.now(timezone.utc) + timedelta(
