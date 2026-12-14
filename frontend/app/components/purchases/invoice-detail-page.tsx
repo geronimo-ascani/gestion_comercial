@@ -285,7 +285,7 @@ export function InvoiceDetailPage() {
             invoice.estadoPago === "emitida" &&
             invoice.saldoPendiente > 0 && (
               <Button
-                variant="secondary"
+                variant="default"
                 onClick={() => void handleMarkPaid()}
                 disabled={paying || methodsLoading}
                 title={`Registrar un pago por ${formatMoney(invoice.saldoPendiente)}`}
@@ -327,7 +327,7 @@ export function InvoiceDetailPage() {
           {invoice.tieneArchivo && (
             <>
               <Button
-                variant="outline"
+                variant="default"
                 onClick={() => {
                   setFileError(null);
                   void openInvoiceFile(invoice.id).catch((error: unknown) => {
@@ -343,7 +343,7 @@ export function InvoiceDetailPage() {
                 Ver
               </Button>
               <Button
-                variant="ghost"
+                variant="default"
                 onClick={() => {
                   setFileError(null);
                   void downloadInvoiceFile(invoice.id).catch(

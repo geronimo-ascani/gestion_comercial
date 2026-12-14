@@ -298,6 +298,16 @@ export function LineItemsEditor({
           {formatMoney(total)}
         </span>
       </div>
+      {priceMode === "purchase" && (
+        <p
+          role="note"
+          className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm font-medium text-destructive dark:bg-destructive/20"
+        >
+          Los precios unitarios, los subtotales y el total se calculan con el
+          precio de compra de cada producto, correspondiente a la última compra
+          realizada.
+        </p>
+      )}
     </div>
   );
 }

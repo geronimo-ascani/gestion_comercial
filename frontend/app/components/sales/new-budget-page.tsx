@@ -343,7 +343,7 @@ export function NewBudgetPage() {
               {canCreateCustomers && (
                 <div className="flex items-end">
                   <Button
-                    variant="outline"
+                    variant="default"
                     className="w-full"
                     type="button"
                     onClick={() =>

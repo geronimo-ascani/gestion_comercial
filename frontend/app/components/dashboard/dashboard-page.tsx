@@ -181,7 +181,7 @@ export function DashboardPage() {
             </SelectContent>
           </Select>
           <Button
-            variant="outline"
+            variant="default"
             size="icon"
             aria-label="Recargar panel"
             title="Recargar"
@@ -200,7 +200,7 @@ export function DashboardPage() {
               {error}
             </p>
             <Button
-              variant="outline"
+              variant="default"
               onClick={() => setReloadKey((value) => value + 1)}
             >
               Reintentar

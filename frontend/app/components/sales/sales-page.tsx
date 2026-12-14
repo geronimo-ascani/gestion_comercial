@@ -376,7 +376,7 @@ export function SalesPage() {
                 <div className="mb-4 flex flex-wrap items-center gap-3" role="alert">
                   <p className="text-sm text-destructive">{ordersError}</p>
                   <Button
-                    variant="outline"
+                    variant="default"
                     size="sm"
                     onClick={() => {
                       setOrdersLoading(true);
@@ -544,7 +544,7 @@ export function SalesPage() {
                 >
                   <p className="text-sm text-destructive">{budgetsError}</p>
                   <Button
-                    variant="outline"
+                    variant="default"
                     size="sm"
                     onClick={retryBudgetsLoad}
                   >
@@ -629,7 +629,7 @@ export function SalesPage() {
                                   <Pencil />
                                 </Button>
                                 <Button
-                                  variant="outline"
+                                  variant="default"
                                   size="sm"
                                   onClick={() =>
                                     void handleApproveBudget(budget.number)

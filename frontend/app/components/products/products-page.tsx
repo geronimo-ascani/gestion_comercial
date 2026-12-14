@@ -184,7 +184,7 @@ function CategoryManagementDialog({
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger
         render={
-          <Button variant="outline">
+          <Button variant="default">
             <Tags />
             Categorías
           </Button>
@@ -497,7 +497,7 @@ export function ProductsPage() {
         </div>
         <div className="flex gap-2">
           {canManageStock && (
-            <Button variant="outline" onClick={openStockAlerts}>
+            <Button variant="default" onClick={openStockAlerts}>
               <BellRing />
               Alertas de stock
             </Button>

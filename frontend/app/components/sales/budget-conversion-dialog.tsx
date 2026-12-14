@@ -101,7 +101,7 @@ export function BudgetConversionDialog({ budget }: { budget: Budget }) {
     >
       <DialogTrigger
         render={
-          <Button variant="outline" size="sm">
+          <Button variant="default" size="sm">
             Convertir
           </Button>
         }

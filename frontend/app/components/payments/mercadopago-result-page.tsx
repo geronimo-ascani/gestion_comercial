@@ -185,7 +185,7 @@ export function MercadoPagoResultPage() {
               <Link to="/payments" className={buttonVariants({ variant: "outline" })}>
                 Volver a pagos
               </Link>
-              <Button variant="ghost" disabled={loading} onClick={() => void cargar()}>
+              <Button variant="default" disabled={loading} onClick={() => void cargar()}>
                 Actualizar estado
               </Button>
             </div>

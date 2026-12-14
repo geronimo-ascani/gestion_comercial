@@ -335,7 +335,7 @@ export function NewOrderPage() {
               {requestError ?? `No se encontró el pedido ${editNumber}.`}
             </p>
             <Button
-              variant="outline"
+              variant={requestError ? "default" : "outline"}
               onClick={requestError ? retryOrderLoad : () => navigate(backTo)}
             >
               {requestError ? "Reintentar" : "Volver a Ventas"}
@@ -412,7 +412,7 @@ export function NewOrderPage() {
                   {canCreateCustomers && (
                     <Button
                       type="button"
-                      variant="outline"
+                      variant="default"
                       size="icon-lg"
                       className="size-11"
                       aria-label="Agregar cliente"

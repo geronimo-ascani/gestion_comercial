@@ -453,7 +453,7 @@ export function AnalyticsPage() {
           </CardHeader>
           <CardContent>
             <Button
-              variant="outline"
+              variant="default"
               onClick={() => setReloadKey((value) => value + 1)}
             >
               Reintentar

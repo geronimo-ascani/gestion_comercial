@@ -659,7 +659,7 @@ export function PaymentsPage() {
             <p className="text-destructive" role="alert">
               {loadError}
             </p>
-            <Button variant="outline" onClick={() => void retryLoad()}>
+            <Button variant="default" onClick={() => void retryLoad()}>
               Reintentar
             </Button>
           </CardContent>
@@ -809,7 +809,7 @@ export function PaymentsPage() {
               </div>
               <div className="flex gap-2">
                 <Button
-                  variant="outline"
+                  variant="default"
                   disabled={mpLoading || mpBusy}
                   onClick={() => void cargarPendientesMp()}
                 >
@@ -1214,7 +1214,7 @@ function InvoicesTable({
                   {invoice.balance > 0 && invoice.status !== "rechazada" && (
                     <>
                       <Button
-                        variant="outline"
+                        variant="default"
                         size="sm"
                         disabled={mercadoPagoBusy}
                         onClick={() => onMercadoPago(invoice)}
@@ -1227,7 +1227,7 @@ function InvoicesTable({
                         MercadoPago
                       </Button>
                       <Button
-                        variant="outline"
+                        variant="default"
                         size="sm"
                         onClick={() => onRecordPayment(invoice)}
                       >
@@ -1237,7 +1237,7 @@ function InvoicesTable({
                     </>
                   )}
                   <Button
-                    variant="outline"
+                    variant={envioEnCurso(invoice) ? "outline" : "default"}
                     size="sm"
                     disabled={envioEnCurso(invoice)}
                     onClick={() => onSend(invoice)}

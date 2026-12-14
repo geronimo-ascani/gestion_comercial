@@ -184,7 +184,7 @@ export function NewPurchaseOrderPage() {
                   {canCreateProviders && (
                     <Button
                       type="button"
-                      variant="outline"
+                      variant="default"
                       size="icon-lg"
                       className="size-11"
                       aria-label="Agregar proveedor"

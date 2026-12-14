@@ -311,7 +311,7 @@ export function PurchasesPage() {
                           <>
                             <Button
                               type="button"
-                              variant="outline"
+                              variant="default"
                               size="icon-lg"
                               className="size-11"
                               aria-label={`Recibir orden ${order.number}`}

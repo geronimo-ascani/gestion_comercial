@@ -270,7 +270,7 @@ export function OrderDetailPage() {
         <Card>
           <CardContent className="flex min-h-40 flex-col items-center justify-center gap-3 text-center">
             <p className="text-destructive" role="alert">{loadError}</p>
-            <Button variant="outline" onClick={() => void retryLoad()}>
+            <Button variant="default" onClick={() => void retryLoad()}>
               Reintentar
             </Button>
           </CardContent>
@@ -750,7 +750,7 @@ function OrderInvoiceCard({
                 {invoice.balance > 0 && invoice.status !== "rechazada" && (
                   <>
                     <Button
-                      variant="outline"
+                      variant="default"
                       disabled={busy || mercadoPagoBusy}
                       onClick={onMercadoPago}
                     >
@@ -762,7 +762,7 @@ function OrderInvoiceCard({
                       Cobrar con MercadoPago
                     </Button>
                     <Button
-                      variant="outline"
+                      variant="default"
                       disabled={busy}
                       onClick={onRecordPayment}
                     >
@@ -772,7 +772,7 @@ function OrderInvoiceCard({
                   </>
                 )}
                 <Button
-                  variant="outline"
+                  variant={envioEnCurso(invoice) ? "outline" : "default"}
                   disabled={busy || envioEnCurso(invoice)}
                   onClick={onSend}
                 >

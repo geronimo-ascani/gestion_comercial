@@ -305,7 +305,7 @@ export function CompanyPage() {
             </div>
             {canEdit && (
               <Button
-                variant="outline"
+                variant="default"
                 disabled={mpBusy || mpLoading}
                 onClick={() => void handleConectarMercadoPago()}
               >
