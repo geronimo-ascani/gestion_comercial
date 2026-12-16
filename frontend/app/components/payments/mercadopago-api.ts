@@ -1,4 +1,4 @@
-import { apiRequest } from "~/lib/api";
+﻿import { apiRequest } from "~/lib/api";
 
 export type MpConexionEstado =
   | "sin_conectar"
@@ -39,9 +39,9 @@ export interface MpCheckoutApi {
 export interface MpCheckoutPendienteApi {
   id_checkout: number;
   id_empresa: string;
-  numero_comprobante: string;
-  cliente_nombre: string;
-  cliente_apellido: string;
+  numero_comprobante: string | null;
+  cliente_nombre: string | null;
+  cliente_apellido: string | null;
   monto: string;
   moneda: string;
   estado: string;
@@ -102,15 +102,4 @@ export async function procesarMercadoPago(): Promise<MpProcesarApi> {
   return apiRequest<MpProcesarApi>("/mercadopago/procesar", {
     method: "POST",
   });
-}
-
-/** Crea o reutiliza el checkout y redirige al browser a Checkout Pro. */
-export async function iniciarCobroMercadoPago(
-  idComprobante: string,
-): Promise<void> {
-  const checkout = await crearCheckoutMercadoPago(idComprobante);
-  if (!checkout.checkout_url) {
-    throw new Error("MercadoPago no devolvió la URL de pago.");
-  }
-  window.location.assign(checkout.checkout_url);
 }

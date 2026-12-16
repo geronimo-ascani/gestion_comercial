@@ -6,6 +6,7 @@ import {
   FileText,
   Loader2,
   Plus,
+  QrCode,
   RefreshCw,
   Search,
   Send,
@@ -80,11 +81,11 @@ import {
 import { RecordPaymentDialog } from "./record-payment-dialog";
 import { SendInvoiceDialog } from "./send-invoice-dialog";
 import {
-  iniciarCobroMercadoPago,
   listarCheckoutsPendientesMercadoPago,
   procesarMercadoPago,
   type MpCheckoutPendienteApi,
 } from "./mercadopago-api";
+import { MercadoPagoQrDialog } from "./mercadopago-qr-dialog";
 
 type PaymentTab =
   | "cobros"
@@ -458,21 +459,18 @@ export function PaymentsPage() {
     });
   }
 
-  async function handleCobrarMercadoPago(invoice: Invoice) {
+  const [mpQrInvoice, setMpQrInvoice] = useState<Invoice | null>(null);
+  const [mpQrOpen, setMpQrOpen] = useState(false);
+
+  function handleCobrarMercadoPago(invoice: Invoice) {
     setFeedback(null);
-    setMpBusy(true);
-    try {
-      await iniciarCobroMercadoPago(invoice.id);
-    } catch (error) {
-      setMpBusy(false);
-      setFeedback({
-        type: "error",
-        text:
-          error instanceof Error
-            ? error.message
-            : "No se pudo iniciar el cobro con MercadoPago.",
-      });
-    }
+    setMpQrInvoice(invoice);
+    setMpQrOpen(true);
+  }
+
+  function handleMpConciliado() {
+    void loadPayments(true).catch(() => undefined);
+    void cargarPendientesMp();
   }
 
   async function cargarPendientesMp() {
@@ -756,10 +754,7 @@ export function PaymentsPage() {
                 <InvoicesTable
                   invoices={filteredInvoices}
                   onRecordPayment={openPayment}
-                  onMercadoPago={(invoice) =>
-                    void handleCobrarMercadoPago(invoice)
-                  }
-                  mercadoPagoBusy={mpBusy}
+                  onMercadoPago={handleCobrarMercadoPago}
                   onSend={openSend}
                 />
               )}
@@ -801,10 +796,10 @@ export function PaymentsPage() {
           <Card>
             <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
               <div>
-                <CardTitle>Checkouts pendientes de MercadoPago</CardTitle>
+                <CardTitle>Cobros con QR MercadoPago</CardTitle>
                 <p className="text-sm text-muted-foreground">
-                  Bandeja manual: los cobros se concilian solo cuando coinciden
-                  referencia, monto, moneda y cuenta cobradora.
+                  Los cobros por QR se concilian automáticamente cuando Mercado Pago confirma el pago.
+                  Si queda pendiente, podés revisar y forzar la conciliación manualmente.
                 </p>
               </div>
               <div className="flex gap-2">
@@ -1141,6 +1136,13 @@ export function PaymentsPage() {
         onOpenChange={setSendOpen}
         onSent={handleSent}
       />
+
+      <MercadoPagoQrDialog
+        invoice={mpQrInvoice}
+        open={mpQrOpen}
+        onOpenChange={setMpQrOpen}
+        onConciliado={handleMpConciliado}
+      />
     </div>
   );
 }
@@ -1149,13 +1151,11 @@ function InvoicesTable({
   invoices,
   onRecordPayment,
   onMercadoPago,
-  mercadoPagoBusy,
   onSend,
 }: {
   invoices: Invoice[];
   onRecordPayment: (invoice: Invoice) => void;
   onMercadoPago: (invoice: Invoice) => void;
-  mercadoPagoBusy: boolean;
   onSend: (invoice: Invoice) => void;
 }) {
   return (
@@ -1216,15 +1216,10 @@ function InvoicesTable({
                       <Button
                         variant="default"
                         size="sm"
-                        disabled={mercadoPagoBusy}
                         onClick={() => onMercadoPago(invoice)}
                       >
-                        {mercadoPagoBusy ? (
-                          <Loader2 className="size-4 animate-spin" />
-                        ) : (
-                          <CreditCard />
-                        )}
-                        MercadoPago
+                        <QrCode />
+                        Cobrar con QR
                       </Button>
                       <Button
                         variant="default"

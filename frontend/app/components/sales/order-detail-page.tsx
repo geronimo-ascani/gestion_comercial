@@ -5,6 +5,7 @@ import {
   CreditCard,
   FileText,
   Loader2,
+  QrCode,
   Send,
   User,
   Wallet,
@@ -73,7 +74,7 @@ import type { Invoice } from "../payments/payments-types";
 import { InvoiceStatusBadge } from "../payments/payments-views";
 import { RecordPaymentDialog } from "../payments/record-payment-dialog";
 import { SendInvoiceDialog } from "../payments/send-invoice-dialog";
-import { iniciarCobroMercadoPago } from "../payments/mercadopago-api";
+import { MercadoPagoQrDialog } from "../payments/mercadopago-qr-dialog";
 
 const nextOrderStatus: Partial<
   Record<OrderStatus, "proceso" | "enviado" | "entregado">
@@ -97,7 +98,7 @@ export function OrderDetailPage() {
   const [sendFeedback, setSendFeedback] = useState<string | null>(null);
   const [invoiceBusy, setInvoiceBusy] = useState(false);
   const [invoiceError, setInvoiceError] = useState<string | null>(null);
-  const [mpBusy, setMpBusy] = useState(false);
+  const [mpOpen, setMpOpen] = useState(false);
   const [paymentsReady, setPaymentsReady] = useState(false);
   const order = orders.find((item) => item.number === number);
   const invoice = useInvoiceForOrder(number);
@@ -202,20 +203,15 @@ export function OrderDetailPage() {
     }
   }
 
-  async function handleCobrarMercadoPago() {
+  function handleCobrarMercadoPago() {
     if (!invoice) return;
     setInvoiceError(null);
-    setMpBusy(true);
-    try {
-      await iniciarCobroMercadoPago(invoice.id);
-    } catch (error) {
-      setInvoiceError(
-        error instanceof Error
-          ? error.message
-          : "No se pudo iniciar el cobro con MercadoPago."
-      );
-      setMpBusy(false);
-    }
+    setMpOpen(true);
+  }
+
+  function handleMpConciliado() {
+    void loadPayments(true).catch(() => undefined);
+    if (number) void loadSalesOrders(true).catch(() => undefined);
   }
 
   function openSendInvoice() {
@@ -304,13 +300,12 @@ export function OrderDetailPage() {
             invoice={invoice}
             loading={!paymentsReady}
             busy={invoiceBusy}
-            mercadoPagoBusy={mpBusy}
             error={invoiceError}
             canManage={canManage}
             onEmit={() => void handleEmitInvoice()}
             onSend={openSendInvoice}
             onRecordPayment={() => setPaymentOpen(true)}
-            onMercadoPago={() => void handleCobrarMercadoPago()}
+            onMercadoPago={handleCobrarMercadoPago}
           />
           <OrderTimelineCard
             order={order}
@@ -351,6 +346,12 @@ export function OrderDetailPage() {
             invoice={invoice}
             open={paymentOpen}
             onOpenChange={setPaymentOpen}
+          />
+          <MercadoPagoQrDialog
+            invoice={invoice}
+            open={mpOpen}
+            onOpenChange={setMpOpen}
+            onConciliado={handleMpConciliado}
           />
           <SendInvoiceDialog
             invoice={invoice}
@@ -695,7 +696,6 @@ function OrderInvoiceCard({
   invoice,
   loading,
   busy,
-  mercadoPagoBusy,
   error,
   canManage,
   onEmit,
@@ -707,7 +707,6 @@ function OrderInvoiceCard({
   invoice: Invoice | null;
   loading: boolean;
   busy: boolean;
-  mercadoPagoBusy: boolean;
   error: string | null;
   canManage: boolean;
   onEmit: () => void;
@@ -751,15 +750,11 @@ function OrderInvoiceCard({
                   <>
                     <Button
                       variant="default"
-                      disabled={busy || mercadoPagoBusy}
+                      disabled={busy}
                       onClick={onMercadoPago}
                     >
-                      {mercadoPagoBusy ? (
-                        <Loader2 className="size-4 animate-spin" />
-                      ) : (
-                        <CreditCard />
-                      )}
-                      Cobrar con MercadoPago
+                      <QrCode />
+                      Cobrar con QR MercadoPago
                     </Button>
                     <Button
                       variant="default"
